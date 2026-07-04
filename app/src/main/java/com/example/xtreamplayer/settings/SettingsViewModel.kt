@@ -76,6 +76,12 @@ class SettingsViewModel @Inject constructor(
         }
     }
 
+    fun setLiveBufferMode(mode: LiveBufferMode) {
+        viewModelScope.launch {
+            repository.setLiveBufferMode(mode)
+        }
+    }
+
     fun setSubtitleCacheAutoClearInterval(intervalMs: Long) {
         viewModelScope.launch {
             repository.setSubtitleCacheAutoClearInterval(intervalMs)

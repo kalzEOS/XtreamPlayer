@@ -6,6 +6,7 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.Intent
+import android.os.Build
 import android.os.SystemClock
 import com.example.xtreamplayer.content.ContentRepository
 import com.example.xtreamplayer.observability.AppDiagnostics
@@ -116,11 +117,21 @@ internal class AppRecoveryManager(
             )
         val alarmManager = appContext.getSystemService(AlarmManager::class.java)
         if (alarmManager != null) {
-            alarmManager.setExact(
-                AlarmManager.ELAPSED_REALTIME,
-                SystemClock.elapsedRealtime() + RESTART_DELAY_MS,
-                pendingIntent
-            )
+            val canUseExact = Build.VERSION.SDK_INT < Build.VERSION_CODES.S ||
+                alarmManager.canScheduleExactAlarms()
+            if (canUseExact) {
+                alarmManager.setExact(
+                    AlarmManager.ELAPSED_REALTIME,
+                    SystemClock.elapsedRealtime() + RESTART_DELAY_MS,
+                    pendingIntent
+                )
+            } else {
+                alarmManager.set(
+                    AlarmManager.ELAPSED_REALTIME,
+                    SystemClock.elapsedRealtime() + RESTART_DELAY_MS,
+                    pendingIntent
+                )
+            }
         } else {
             appContext.startActivity(launchIntent)
         }

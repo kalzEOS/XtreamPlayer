@@ -151,6 +151,7 @@ internal fun BrowseScreen(
     showSubtitleCacheAutoClearDialogState: MutableState<Boolean>,
     showSyncScheduleDialogState: MutableState<Boolean>,
     showApiKeyDialogState: MutableState<Boolean>,
+    showLiveBufferDialogState: MutableState<Boolean>,
     cacheClearNonceState: MutableState<Int>,
     contentRepository: ContentRepository,
     favoritesRepository: FavoritesRepository,
@@ -212,6 +213,7 @@ internal fun BrowseScreen(
     var showSubtitleCacheAutoClearDialog by showSubtitleCacheAutoClearDialogState
     var showSyncScheduleDialog by showSyncScheduleDialogState
     var showApiKeyDialog by showApiKeyDialogState
+    var showLiveBufferDialog by showLiveBufferDialogState
     var cacheClearNonce by cacheClearNonceState
     val focusManager = LocalFocusManager.current
     var navMoveToContentTrigger by remember { mutableIntStateOf(0) }
@@ -499,6 +501,7 @@ Row(modifier = Modifier.fillMaxSize()) {
                         onToggleCheckUpdatesOnStartup = onToggleCheckUpdatesOnStartup,
                         onCheckForUpdates = { onCheckForUpdates() },
                         onToggleDualLiveEnabled = settingsViewModel::toggleDualLiveEnabled,
+                        onOpenLiveBufferDialog = { showLiveBufferDialog = true },
                         onClearCache = {
                             coroutineScope.launch {
                                 val contentBytes = contentRepository.diskCacheSizeBytes()

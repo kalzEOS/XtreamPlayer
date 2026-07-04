@@ -52,6 +52,7 @@ class SettingsRepository(private val context: Context) {
         val openSubtitlesApiKey = prefs[Keys.OPENSUBTITLES_API_KEY] ?: ""
         val openSubtitlesUserAgent = prefs[Keys.OPENSUBTITLES_USER_AGENT] ?: ""
         val dualLiveEnabled = prefs[Keys.DUAL_LIVE_ENABLED] ?: false
+        val liveBufferMode = parseLiveBufferMode(prefs[Keys.LIVE_BUFFER_MODE])
 
         cacheBootSettings(appTheme, appFont, uiScale, fontScale)
 
@@ -76,7 +77,8 @@ class SettingsRepository(private val context: Context) {
             clockFormat = clockFormat,
             openSubtitlesApiKey = openSubtitlesApiKey,
             openSubtitlesUserAgent = openSubtitlesUserAgent,
-            dualLiveEnabled = dualLiveEnabled
+            dualLiveEnabled = dualLiveEnabled,
+            liveBufferMode = liveBufferMode
         )
     }
 
@@ -282,6 +284,12 @@ class SettingsRepository(private val context: Context) {
         }
     }
 
+    suspend fun setLiveBufferMode(mode: LiveBufferMode) {
+        context.dataStore.edit { prefs ->
+            prefs[Keys.LIVE_BUFFER_MODE] = mode.name
+        }
+    }
+
     suspend fun isStartupUpdateCheckEnabled(): Boolean {
         return context.dataStore.data.firstOrNull()?.get(Keys.CHECK_UPDATES_ON_STARTUP) ?: true
     }
@@ -298,6 +306,11 @@ class SettingsRepository(private val context: Context) {
     private fun parseClockFormat(value: String?): ClockFormatOption {
         if (value == null) return ClockFormatOption.AM_PM
         return ClockFormatOption.values().firstOrNull { it.name == value } ?: ClockFormatOption.AM_PM
+    }
+
+    private fun parseLiveBufferMode(value: String?): LiveBufferMode {
+        if (value == null) return LiveBufferMode.NORMAL
+        return LiveBufferMode.values().firstOrNull { it.name == value } ?: LiveBufferMode.NORMAL
     }
 
     private fun parseSyncScheduleInterval(value: String?): SyncScheduleInterval {
@@ -360,6 +373,7 @@ class SettingsRepository(private val context: Context) {
         val OPENSUBTITLES_API_KEY = stringPreferencesKey("opensubtitles_api_key")
         val OPENSUBTITLES_USER_AGENT = stringPreferencesKey("opensubtitles_user_agent")
         val DUAL_LIVE_ENABLED = booleanPreferencesKey("dual_live_enabled")
+        val LIVE_BUFFER_MODE = stringPreferencesKey("live_buffer_mode")
         const val BOOT_APP_THEME = "boot_app_theme"
         const val BOOT_APP_FONT = "boot_app_font"
         const val BOOT_UI_SCALE = "boot_ui_scale"

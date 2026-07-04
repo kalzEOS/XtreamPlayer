@@ -767,7 +767,7 @@ internal fun PlayerOverlay(
     var dualActionMenuTile by remember { mutableStateOf<DualTile?>(null) }
     var secondaryExoPlayer by remember { mutableStateOf<ExoPlayer?>(null) }
     var rightTileState by remember { mutableStateOf<DualTilePlayerState>(DualTilePlayerState.Idle) }
-    var dualRightRetryCount by remember { mutableStateOf(0) }
+    var dualRightRetryCount by remember { mutableIntStateOf(0) }
     // Plain ref — only read/written in the reconnect handler, never drives recomposition.
     val dualLeftRetries = remember { object { var count = 0 } }
     var leftTileState by remember { mutableStateOf<DualTilePlayerState>(DualTilePlayerState.Ready) }

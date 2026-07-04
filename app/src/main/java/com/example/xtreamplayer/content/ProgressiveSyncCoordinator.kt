@@ -9,7 +9,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -479,31 +481,44 @@ class ProgressiveSyncCoordinator(
     }
 
     /**
-     * Cancel all sync operations
+     * Cancel all sync operations and wait until they are fully stopped.
      */
-    fun cancelAllSyncs() {
+    suspend fun cancelAllSyncs() {
         Timber.i("Cancelling all sync operations")
-        scope.launch {
-            cancelAllSyncsInternal()
-        }
+        cancelAllSyncsInternal()
     }
 
     private suspend fun cancelAllSyncsInternal() {
+        val jobsToJoin = mutableListOf<Job>()
         syncMutex.withLock {
-            fastStartJob?.cancel()
-            backgroundSyncJob?.cancel()
-            onDemandJobs.values.forEach { it.cancel() }
-            onDemandJobs.clear()
+            fastStartJob?.let { jobsToJoin.add(it); it.cancel() }
             fastStartJob = null
+            backgroundSyncJob?.let { jobsToJoin.add(it); it.cancel() }
             backgroundSyncJob = null
+            onDemandJobs.values.forEach { jobsToJoin.add(it); it.cancel() }
+            onDemandJobs.clear()
             updateSyncState {
                 it.copy(
                     phase = SyncPhase.IDLE,
-                    currentSection = null
+                    currentSection = null,
+                    sectionProgress = emptyMap(),
+                    isPaused = false
                 )
             }
         }
-        activeSyncMutex.withLock { activeSyncSections.clear() }
+        try {
+            // Join all outside the mutex so each job's own cleanup can run without deadlocking.
+            jobsToJoin.forEach { it.join() }
+        } finally {
+            // Force-clear the guard even if the caller is cancelled while waiting.
+            ActiveSyncGuard.markInactive()
+            activeSyncMutex.withLock { activeSyncSections.clear() }
+            // NonCancellable: saveSyncState is a suspend call — without this it would throw
+            // immediately if the calling coroutine was cancelled, silently dropping the save.
+            withContext(NonCancellable) {
+                settingsRepository.saveSyncState(_syncState.value, accountKey())
+            }
+        }
     }
 
     /**

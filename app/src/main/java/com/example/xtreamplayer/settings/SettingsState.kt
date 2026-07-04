@@ -51,6 +51,12 @@ fun subtitleAutoClearLabel(intervalMs: Long): String {
         ?: "Custom"
 }
 
+enum class LiveBufferMode(val label: String) {
+    NORMAL("Normal"),
+    HIGH("High"),
+    VERY_HIGH("Very High")
+}
+
 data class SettingsState(
     val autoPlayNext: Boolean = true,
     val nextEpisodeThresholdSeconds: Int = 45,
@@ -72,7 +78,8 @@ data class SettingsState(
     val clockFormat: ClockFormatOption = ClockFormatOption.AM_PM,
     val openSubtitlesApiKey: String = "",
     val openSubtitlesUserAgent: String = "",
-    val dualLiveEnabled: Boolean = false
+    val dualLiveEnabled: Boolean = false,
+    val liveBufferMode: LiveBufferMode = LiveBufferMode.NORMAL
 )
 
 fun vodBufferLabel(seconds: Int): String = "${seconds.coerceIn(5, 300)}s"
