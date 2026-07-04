@@ -1183,8 +1183,23 @@ fun RootScreen(
                     BufferProfile.VOD
                 }
         playbackEngine.setBufferProfile(profile)
+        val prevQueue = activePlaybackQueue
         activePlaybackQueue = queue
         activePlaybackTitle = queue.items.getOrNull(queue.startIndex)?.title ?: startItem.title
+        // If the queue is structurally identical to the current one, Compose won't re-fire
+        // LaunchedEffect(activePlaybackQueue). This happens when switching back to the original
+        // channel after ExoPlayer has silently auto-advanced to a different queue position.
+        if (queue == prevQueue) {
+            playbackFallbackAttempts = queue.fallbackUris.mapValues { 0 }
+            playbackPrimaryRetries = queue.fallbackUris.mapValues { 0 }
+            playbackEngine.setQueue(queue.items, queue.startIndex)
+            val seekPosition = resumePositionMs
+            if (seekPosition != null && seekPosition > 0) {
+                playbackEngine.player.seekTo(seekPosition)
+                resumePositionMs = null
+            }
+            playbackEngine.player.playWhenReady = true
+        }
     }
 
     val handlePlayItem: (ContentItem, List<ContentItem>) -> Unit = { item, items ->
