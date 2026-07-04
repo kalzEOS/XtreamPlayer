@@ -147,6 +147,7 @@ import com.example.xtreamplayer.content.shouldStoreContinueWatchingEntry
 import com.example.xtreamplayer.observability.AppDiagnostics
 import com.example.xtreamplayer.player.Media3PlaybackEngine
 import com.example.xtreamplayer.player.BufferProfile
+import com.example.xtreamplayer.settings.LiveBufferMode
 import com.example.xtreamplayer.settings.PlaybackSettingsController
 import com.example.xtreamplayer.settings.ClockFormatOption
 import com.example.xtreamplayer.settings.SettingsState
@@ -178,6 +179,7 @@ import com.example.xtreamplayer.ui.SubtitleOptionsDialog
 import com.example.xtreamplayer.ui.SubtitleSearchDialog
 import com.example.xtreamplayer.ui.FontSelectionDialog
 import com.example.xtreamplayer.ui.FontScaleDialog
+import com.example.xtreamplayer.ui.LiveBufferDialog
 import com.example.xtreamplayer.ui.ThemeSelectionDialog
 import com.example.xtreamplayer.ui.UiScaleDialog
 import com.example.xtreamplayer.ui.VideoResolutionDialog
@@ -323,6 +325,8 @@ fun RootScreen(
     var startupRefreshHandled by remember { mutableStateOf(false) }
     val showApiKeyDialogState = remember { mutableStateOf(false) }
     var showApiKeyDialog by showApiKeyDialogState
+    val showLiveBufferDialogState = remember { mutableStateOf(false) }
+    var showLiveBufferDialog by showLiveBufferDialogState
     val showThemeDialogState = remember { mutableStateOf(false) }
     var showThemeDialog by showThemeDialogState
     val showFontDialogState = remember { mutableStateOf(false) }
@@ -367,6 +371,7 @@ fun RootScreen(
     var resumePositionMs by playerViewModel.resumePositionMs
     var resumeFocusId by playerViewModel.resumeFocusId
     var activePlaybackSubtitleState by remember { mutableStateOf<PlaybackSubtitleState?>(null) }
+    var activeLiveTargetOffsetMs by remember { mutableStateOf<Long?>(null) }
     var lastExitBackPressElapsedMs by remember { mutableLongStateOf(0L) }
     val resumeFocusRequester = remember { FocusRequester() }
 
@@ -983,7 +988,7 @@ fun RootScreen(
         val player: ExoPlayer? = playbackEngine.player
         if (queue != null) {
             if (player == null) return@LaunchedEffect
-            playbackEngine.setQueue(queue.items, queue.startIndex)
+            playbackEngine.setQueue(queue.items, queue.startIndex, activeLiveTargetOffsetMs)
             val seekPosition = resumePositionMs
             if (seekPosition != null && seekPosition > 0) {
                 player.seekTo(seekPosition)
@@ -1028,6 +1033,7 @@ fun RootScreen(
                     !showSubtitleCacheAutoClearDialog &&
                     !showSyncScheduleDialog &&
                     !showApiKeyDialog &&
+                    !showLiveBufferDialog &&
                     !updateUiState.showDialog
     BackHandler(enabled = shouldHandleRootBackForExit) {
         val now = SystemClock.elapsedRealtime()
@@ -1176,12 +1182,22 @@ fun RootScreen(
                     null
                 }
         resumePositionMs = playbackResumePositionMs?.takeIf { it > 0 }
-        val profile =
-                if (item.contentType == ContentType.LIVE) {
-                    BufferProfile.LIVE
-                } else {
-                    BufferProfile.VOD
-                }
+        val profile = when {
+            item.contentType != ContentType.LIVE -> BufferProfile.VOD
+            else -> when (settings.liveBufferMode) {
+                LiveBufferMode.NORMAL -> BufferProfile.LIVE
+                LiveBufferMode.HIGH -> BufferProfile.LIVE_HIGH
+                LiveBufferMode.VERY_HIGH -> BufferProfile.LIVE_VERY_HIGH
+            }
+        }
+        activeLiveTargetOffsetMs = when {
+            item.contentType != ContentType.LIVE -> null
+            else -> when (settings.liveBufferMode) {
+                LiveBufferMode.NORMAL -> null
+                LiveBufferMode.HIGH -> 15_000L
+                LiveBufferMode.VERY_HIGH -> 30_000L
+            }
+        }
         playbackEngine.setBufferProfile(profile)
         val prevQueue = activePlaybackQueue
         activePlaybackQueue = queue
@@ -1192,7 +1208,7 @@ fun RootScreen(
         if (queue == prevQueue) {
             playbackFallbackAttempts = queue.fallbackUris.mapValues { 0 }
             playbackPrimaryRetries = queue.fallbackUris.mapValues { 0 }
-            playbackEngine.setQueue(queue.items, queue.startIndex)
+            playbackEngine.setQueue(queue.items, queue.startIndex, activeLiveTargetOffsetMs)
             val seekPosition = resumePositionMs
             if (seekPosition != null && seekPosition > 0) {
                 playbackEngine.player.seekTo(seekPosition)
@@ -1634,7 +1650,7 @@ fun RootScreen(
                             ?: previousIndex.takeIf { it >= 0 }
                             ?: queue.startIndex
                     val safeIndex = currentIndex.coerceIn(0, queue.items.lastIndex)
-                    playbackEngine.setQueue(queue.items, safeIndex)
+                    playbackEngine.setQueue(queue.items, safeIndex, activeLiveTargetOffsetMs)
                     val recoveredItemType =
                         queue.items.getOrNull(safeIndex)?.type ?: activePlaybackItem?.contentType
                     if (recoveredItemType != ContentType.LIVE && previousPositionMs > 0L) {
@@ -1998,16 +2014,7 @@ fun RootScreen(
                                                 colors.surfaceAlt,
                                                 RoundedCornerShape(4.dp)
                                             )
-                                            .padding(horizontal = 12.dp, vertical = 6.dp)
-                                            .clickable {
-                                                coroutineScope.launch {
-                                                    if (syncState.isPaused) {
-                                                        progressiveSyncCoordinator?.resumeBackgroundSync()
-                                                    } else {
-                                                        progressiveSyncCoordinator?.pauseBackgroundSync()
-                                                    }
-                                                }
-                                            },
+                                            .padding(horizontal = 12.dp, vertical = 6.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     androidx.compose.material3.CircularProgressIndicator(
@@ -2034,12 +2041,64 @@ fun RootScreen(
                                         fontFamily = AppTheme.fontFamily
                                     )
                                     Spacer(Modifier.width(12.dp))
-                                    Text(
-                                        text = if (syncState.isPaused) "Resume" else "Pause",
-                                        fontSize = 11.sp,
-                                        color = colors.accent,
-                                        fontFamily = AppTheme.fontFamily
-                                    )
+                                    val pauseInteraction = remember { MutableInteractionSource() }
+                                    val pauseFocused by pauseInteraction.collectIsFocusedAsState()
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(4.dp))
+                                            .background(if (pauseFocused) colors.accent else androidx.compose.ui.graphics.Color.Transparent)
+                                            .focusable(interactionSource = pauseInteraction)
+                                            .clickable(
+                                                interactionSource = pauseInteraction,
+                                                indication = null
+                                            ) {
+                                                coroutineScope.launch {
+                                                    if (syncState.isPaused) {
+                                                        progressiveSyncCoordinator?.resumeBackgroundSync()
+                                                    } else {
+                                                        progressiveSyncCoordinator?.pauseBackgroundSync()
+                                                    }
+                                                }
+                                            }
+                                            .padding(horizontal = 8.dp, vertical = 2.dp)
+                                    ) {
+                                        Text(
+                                            text = if (syncState.isPaused) "Resume" else "Pause",
+                                            fontSize = 11.sp,
+                                            color = if (pauseFocused) colors.textOnAccent else colors.accent,
+                                            fontFamily = AppTheme.fontFamily
+                                        )
+                                    }
+                                    Spacer(Modifier.width(8.dp))
+                                    val stopInteraction = remember { MutableInteractionSource() }
+                                    val stopFocused by stopInteraction.collectIsFocusedAsState()
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(4.dp))
+                                            .background(if (stopFocused) colors.error else androidx.compose.ui.graphics.Color.Transparent)
+                                            .focusable(interactionSource = stopInteraction)
+                                            .clickable(
+                                                interactionSource = stopInteraction,
+                                                indication = null
+                                            ) {
+                                                coroutineScope.launch {
+                                                    progressiveSyncCoordinator?.cancelAllSyncs()
+                                                    Toast.makeText(
+                                                        context,
+                                                        "Sync stopped — content may be incomplete. Sync will resume next time you open the app.",
+                                                        Toast.LENGTH_LONG
+                                                    ).show()
+                                                }
+                                            }
+                                            .padding(horizontal = 8.dp, vertical = 2.dp)
+                                    ) {
+                                        Text(
+                                            text = "Stop",
+                                            fontSize = 11.sp,
+                                            color = if (stopFocused) colors.textOnAccent else colors.error,
+                                            fontFamily = AppTheme.fontFamily
+                                        )
+                                    }
                                 }
                             }
 
@@ -2098,6 +2157,7 @@ fun RootScreen(
                         showSubtitleCacheAutoClearDialogState = showSubtitleCacheAutoClearDialogState,
                         showSyncScheduleDialogState = showSyncScheduleDialogState,
                         showApiKeyDialogState = showApiKeyDialogState,
+                        showLiveBufferDialogState = showLiveBufferDialogState,
                         cacheClearNonceState = cacheClearNonceState,
                         contentRepository = contentRepository,
                         favoritesRepository = favoritesRepository,
@@ -2168,6 +2228,14 @@ fun RootScreen(
                         scanMediaStoreMedia = ::scanMediaStoreMedia,
                         getRequiredMediaPermissions = ::getRequiredMediaPermissions
                 )
+
+                if (showLiveBufferDialog) {
+                    LiveBufferDialog(
+                        current = settings.liveBufferMode,
+                        onModeSelected = { settingsViewModel.setLiveBufferMode(it) },
+                        onDismiss = { showLiveBufferDialog = false }
+                    )
+                }
 
                 if (showThemeDialog) {
                     ThemeSelectionDialog(

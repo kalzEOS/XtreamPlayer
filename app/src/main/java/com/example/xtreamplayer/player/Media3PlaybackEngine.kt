@@ -22,6 +22,7 @@ import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import com.example.xtreamplayer.PlaybackQueueItem
+import com.example.xtreamplayer.settings.LiveBufferMode
 import com.example.xtreamplayer.settings.SettingsState
 import okhttp3.OkHttpClient
 import timber.log.Timber
@@ -54,6 +55,7 @@ class Media3PlaybackEngine(
             }
         }
     private var lastSettings: SettingsState = SettingsState()
+    private var currentLiveTargetOffsetMs: Long? = null
     var player: ExoPlayer = buildPlayer(buildLoadControl(bufferProfile, lastSettings))
     private var currentMedia: Uri? = null
     private var loudnessEnhancer: LoudnessEnhancer? = null
@@ -79,8 +81,10 @@ class Media3PlaybackEngine(
         player.prepare()
     }
 
-    fun setQueue(items: List<PlaybackQueueItem>, startIndex: Int) {
+    fun setQueue(items: List<PlaybackQueueItem>, startIndex: Int, liveTargetOffsetMs: Long? = null) {
         if (items.isEmpty()) return
+        currentLiveTargetOffsetMs = liveTargetOffsetMs
+        val liveConfig = buildLiveConfiguration(liveTargetOffsetMs)
         val mediaItems = items.map { item ->
             MediaItem.Builder()
                 .setUri(item.uri)
@@ -91,6 +95,7 @@ class Media3PlaybackEngine(
                         .build()
                 )
                 .setMimeType(guessMimeType(item.uri))
+                .setLiveConfiguration(liveConfig)
                 .build()
         }
         val safeIndex = startIndex.coerceIn(0, mediaItems.lastIndex)
@@ -135,6 +140,20 @@ class Media3PlaybackEngine(
                 previousSettings.vodBufferSeconds != settings.vodBufferSeconds
         ) {
             if (bufferProfile == BufferProfile.VOD) {
+                rebuildPlayerPreservingState()
+            }
+        }
+
+        if (previousSettings.liveBufferMode != settings.liveBufferMode) {
+            if (bufferProfile == BufferProfile.LIVE ||
+                bufferProfile == BufferProfile.LIVE_HIGH ||
+                bufferProfile == BufferProfile.LIVE_VERY_HIGH
+            ) {
+                currentLiveTargetOffsetMs = when (settings.liveBufferMode) {
+                    LiveBufferMode.NORMAL -> null
+                    LiveBufferMode.HIGH -> 15_000L
+                    LiveBufferMode.VERY_HIGH -> 30_000L
+                }
                 rebuildPlayerPreservingState()
             }
         }
@@ -283,10 +302,22 @@ class Media3PlaybackEngine(
 
         if (mediaItems.isNotEmpty()) {
             val safeIndex = currentIndex.coerceAtLeast(0)
-            player.setMediaItems(mediaItems, safeIndex, currentPosition)
+            val liveConfig = buildLiveConfiguration(currentLiveTargetOffsetMs)
+            val rebuiltItems = mediaItems.map { it.buildUpon().setLiveConfiguration(liveConfig).build() }
+            player.setMediaItems(rebuiltItems, safeIndex, currentPosition)
             player.prepare()
             player.playWhenReady = playWhenReady
         }
+    }
+
+    private fun buildLiveConfiguration(targetOffsetMs: Long?): MediaItem.LiveConfiguration {
+        return targetOffsetMs?.let { targetMs ->
+            MediaItem.LiveConfiguration.Builder()
+                .setTargetOffsetMs(targetMs)
+                .setMinOffsetMs((targetMs * 2 / 3).coerceAtLeast(5_000L))
+                .setMaxOffsetMs(targetMs * 2)
+                .build()
+        } ?: MediaItem.LiveConfiguration.UNSET
     }
 
     private fun guessMimeType(uri: Uri): String? {
@@ -1018,6 +1049,18 @@ enum class BufferProfile(
         maxBufferMs = 25_000,
         bufferForPlaybackMs = 1_000,
         bufferForPlaybackAfterRebufferMs = 2_000
+    ),
+    LIVE_HIGH(
+        minBufferMs = 15_000,
+        maxBufferMs = 40_000,
+        bufferForPlaybackMs = 2_000,
+        bufferForPlaybackAfterRebufferMs = 4_000
+    ),
+    LIVE_VERY_HIGH(
+        minBufferMs = 25_000,
+        maxBufferMs = 60_000,
+        bufferForPlaybackMs = 3_000,
+        bufferForPlaybackAfterRebufferMs = 6_000
     ),
     // Smaller buffer for the secondary (muted/background) split-screen player.
     // Reduces peak memory when two streams run simultaneously on low-RAM devices.

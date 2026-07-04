@@ -83,7 +83,8 @@ fun SettingsScreen(
     onCheckForUpdates: () -> Unit,
     onClearCache: () -> Unit,
     onSignOut: () -> Unit,
-    onToggleDualLiveEnabled: () -> Unit
+    onToggleDualLiveEnabled: () -> Unit,
+    onOpenLiveBufferDialog: () -> Unit
 ) {
     val shape = RoundedCornerShape(18.dp)
     val scrollState = rememberScrollState()
@@ -120,7 +121,8 @@ fun SettingsScreen(
             "Dual Screen Live",
             if (settings.dualLiveEnabled) "On - uses 2 streams" else "Off - hidden",
             onToggleDualLiveEnabled
-        )
+        ),
+        SettingsAction("Live buffer", settings.liveBufferMode.label, onOpenLiveBufferDialog)
     )
     val aboutActions = listOf(
         SettingsAction(

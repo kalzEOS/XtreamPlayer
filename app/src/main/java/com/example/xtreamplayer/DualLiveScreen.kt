@@ -28,6 +28,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -280,7 +282,7 @@ private fun DualLiveTile(
     val colors = AppTheme.colors
     val accentColor = colors.accent
 
-    var videoAspectRatio by remember { mutableStateOf(16f / 9f) }
+    var videoAspectRatio by remember { mutableFloatStateOf(16f / 9f) }
 
     DisposableEffect(player) {
         val listener = object : Player.Listener {
@@ -493,7 +495,7 @@ private fun DualLiveActionMenu(
         )
     }
 
-    var selectedIndex by remember { mutableStateOf(0) }
+    var selectedIndex by remember { mutableIntStateOf(0) }
     // Suppress first OK selection only when opened via long-OK (the OK key-up must be swallowed).
     // Menu/Gear-opened menus have no pending OK key-up so suppress is not needed.
     val suppressSelect = remember { object { var value = openedViaLongPress } }
