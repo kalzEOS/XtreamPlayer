@@ -2071,8 +2071,8 @@ internal fun PlayerOverlay(
         }
     }
 
-    DisposableEffect(isDualScreenActive) {
-        if (isDualScreenActive) {
+    DisposableEffect(isDualScreenActive, currentContentType) {
+        if (isDualScreenActive || currentContentType == ContentType.LIVE) {
             player.repeatMode = Player.REPEAT_MODE_ONE
         } else {
             player.repeatMode = Player.REPEAT_MODE_OFF
