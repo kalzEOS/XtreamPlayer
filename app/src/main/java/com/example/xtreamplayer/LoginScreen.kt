@@ -147,7 +147,8 @@ fun LoginScreen(
                 label = "List name",
                 focusRequester = listNameFocusRequester,
                 onMoveDown = { serviceUrlFocusRequester.requestFocus() },
-                textStyle = fieldTextStyle
+                textStyle = fieldTextStyle,
+                autoCorrectEnabled = false
             )
             TvTextField(
                 value = serviceUrl,
@@ -156,7 +157,8 @@ fun LoginScreen(
                 focusRequester = serviceUrlFocusRequester,
                 onMoveUp = { listNameFocusRequester.requestFocus() },
                 onMoveDown = { usernameFocusRequester.requestFocus() },
-                textStyle = fieldTextStyle
+                textStyle = fieldTextStyle,
+                autoCorrectEnabled = false
             )
             TvTextField(
                 value = username,
@@ -165,7 +167,8 @@ fun LoginScreen(
                 focusRequester = usernameFocusRequester,
                 onMoveUp = { serviceUrlFocusRequester.requestFocus() },
                 onMoveDown = { passwordFocusRequester.requestFocus() },
-                textStyle = fieldTextStyle
+                textStyle = fieldTextStyle,
+                autoCorrectEnabled = false
             )
             TvTextField(
                 value = password,
@@ -180,7 +183,8 @@ fun LoginScreen(
                         localFilesFocusRequester.requestFocus()
                     }
                 },
-                textStyle = fieldTextStyle
+                textStyle = fieldTextStyle,
+                autoCorrectEnabled = false
             )
             if (authState.errorMessage != null) {
                 Text(
@@ -365,7 +369,8 @@ private fun TvTextField(
     modifier: Modifier = Modifier,
     onMoveUp: (() -> Unit)? = null,
     onMoveDown: (() -> Unit)? = null,
-    textStyle: TextStyle = TextStyle.Default
+    textStyle: TextStyle = TextStyle.Default,
+    autoCorrectEnabled: Boolean
 ) {
     val wrapperInteractionSource = remember { MutableInteractionSource() }
     val isWrapperFocused by wrapperInteractionSource.collectIsFocusedAsState()
@@ -429,7 +434,7 @@ private fun TvTextField(
             singleLine = true,
             keyboardOptions = KeyboardOptions(
                 keyboardType = KeyboardType.Text,
-                autoCorrectEnabled = false,
+                autoCorrectEnabled = autoCorrectEnabled,
                 capitalization = KeyboardCapitalization.None
             ),
             modifier = Modifier
