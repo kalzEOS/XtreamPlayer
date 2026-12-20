@@ -51,6 +51,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
@@ -451,10 +452,11 @@ private fun TvTextField(
                 label = { Text(label) },
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(
-                    keyboardType = KeyboardType.Text,
+                    keyboardType = KeyboardType.Password,
                     autoCorrectEnabled = false,
                     capitalization = KeyboardCapitalization.None
                 ),
+                visualTransformation = VisualTransformation.None,
                 modifier = Modifier
                     .fillMaxWidth()
                     .focusRequester(textFieldFocusRequester)
