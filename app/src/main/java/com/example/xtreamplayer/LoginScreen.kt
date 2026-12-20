@@ -28,6 +28,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
@@ -40,9 +41,12 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.platform.InterceptPlatformTextInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.platform.PlatformTextInputInterceptor
+import androidx.compose.ui.platform.PlatformTextInputMethodRequest
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.TextStyle
@@ -52,6 +56,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import android.content.Context
+import android.text.InputType
 import android.view.inputmethod.InputMethodManager
 import com.example.xtreamplayer.auth.AuthConfig
 import com.example.xtreamplayer.auth.AuthUiState
@@ -147,8 +152,7 @@ fun LoginScreen(
                 label = "List name",
                 focusRequester = listNameFocusRequester,
                 onMoveDown = { serviceUrlFocusRequester.requestFocus() },
-                textStyle = fieldTextStyle,
-                autoCorrectEnabled = false
+                textStyle = fieldTextStyle
             )
             TvTextField(
                 value = serviceUrl,
@@ -157,8 +161,7 @@ fun LoginScreen(
                 focusRequester = serviceUrlFocusRequester,
                 onMoveUp = { listNameFocusRequester.requestFocus() },
                 onMoveDown = { usernameFocusRequester.requestFocus() },
-                textStyle = fieldTextStyle,
-                autoCorrectEnabled = false
+                textStyle = fieldTextStyle
             )
             TvTextField(
                 value = username,
@@ -167,8 +170,7 @@ fun LoginScreen(
                 focusRequester = usernameFocusRequester,
                 onMoveUp = { serviceUrlFocusRequester.requestFocus() },
                 onMoveDown = { passwordFocusRequester.requestFocus() },
-                textStyle = fieldTextStyle,
-                autoCorrectEnabled = false
+                textStyle = fieldTextStyle
             )
             TvTextField(
                 value = password,
@@ -183,8 +185,7 @@ fun LoginScreen(
                         localFilesFocusRequester.requestFocus()
                     }
                 },
-                textStyle = fieldTextStyle,
-                autoCorrectEnabled = false
+                textStyle = fieldTextStyle
             )
             if (authState.errorMessage != null) {
                 Text(
@@ -360,6 +361,23 @@ private fun handleNavKey(
     }
 }
 
+// Compose's autoCorrectEnabled=false clears AUTO_CORRECT, but does not set
+// NO_SUGGESTIONS. Set the Android IME flag on each login field's input connection.
+@OptIn(ExperimentalComposeUiApi::class)
+private val loginNoSuggestionsInterceptor = PlatformTextInputInterceptor { request, nextHandler ->
+    nextHandler.startInputMethod(
+        PlatformTextInputMethodRequest { editorInfo ->
+            val connection = request.createInputConnection(editorInfo)
+            val correctionFlags = InputType.TYPE_TEXT_FLAG_AUTO_CORRECT or
+                InputType.TYPE_TEXT_FLAG_AUTO_COMPLETE
+            editorInfo.inputType = (editorInfo.inputType and correctionFlags.inv()) or
+                InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+            connection
+        }
+    )
+}
+
+@OptIn(ExperimentalComposeUiApi::class)
 @Composable
 private fun TvTextField(
     value: String,
@@ -369,8 +387,7 @@ private fun TvTextField(
     modifier: Modifier = Modifier,
     onMoveUp: (() -> Unit)? = null,
     onMoveDown: (() -> Unit)? = null,
-    textStyle: TextStyle = TextStyle.Default,
-    autoCorrectEnabled: Boolean
+    textStyle: TextStyle = TextStyle.Default
 ) {
     val wrapperInteractionSource = remember { MutableInteractionSource() }
     val isWrapperFocused by wrapperInteractionSource.collectIsFocusedAsState()
@@ -427,43 +444,45 @@ private fun TvTextField(
                 shape = RoundedCornerShape(4.dp)
             )
     ) {
-        OutlinedTextField(
-            value = value,
-            onValueChange = onValueChange,
-            label = { Text(label) },
-            singleLine = true,
-            keyboardOptions = KeyboardOptions(
-                keyboardType = KeyboardType.Text,
-                autoCorrectEnabled = autoCorrectEnabled,
-                capitalization = KeyboardCapitalization.None
-            ),
-            modifier = Modifier
-                .fillMaxWidth()
-                .focusRequester(textFieldFocusRequester)
-                .onPreviewKeyEvent { event ->
-                    // When text field is active, handle navigation to exit it
-                    if (!isTextFieldActive) return@onPreviewKeyEvent false
-                    if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
-                    when (event.key) {
-                        Key.DirectionUp -> {
-                            isTextFieldActive = false
-                            onMoveUp?.invoke() ?: focusRequester.requestFocus()
-                            true
+        InterceptPlatformTextInput(interceptor = loginNoSuggestionsInterceptor) {
+            OutlinedTextField(
+                value = value,
+                onValueChange = onValueChange,
+                label = { Text(label) },
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(
+                    keyboardType = KeyboardType.Text,
+                    autoCorrectEnabled = false,
+                    capitalization = KeyboardCapitalization.None
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .focusRequester(textFieldFocusRequester)
+                    .onPreviewKeyEvent { event ->
+                        // When text field is active, handle navigation to exit it
+                        if (!isTextFieldActive) return@onPreviewKeyEvent false
+                        if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                        when (event.key) {
+                            Key.DirectionUp -> {
+                                isTextFieldActive = false
+                                onMoveUp?.invoke() ?: focusRequester.requestFocus()
+                                true
+                            }
+                            Key.Tab, Key.DirectionDown -> {
+                                isTextFieldActive = false
+                                onMoveDown?.invoke() ?: focusRequester.requestFocus()
+                                true
+                            }
+                            Key.Escape, Key.Back -> {
+                                isTextFieldActive = false
+                                focusRequester.requestFocus()
+                                true
+                            }
+                            else -> false
                         }
-                        Key.Tab, Key.DirectionDown -> {
-                            isTextFieldActive = false
-                            onMoveDown?.invoke() ?: focusRequester.requestFocus()
-                            true
-                        }
-                        Key.Escape, Key.Back -> {
-                            isTextFieldActive = false
-                            focusRequester.requestFocus()
-                            true
-                        }
-                        else -> false
-                    }
-                },
-            textStyle = textStyle
-        )
+                    },
+                textStyle = textStyle
+            )
+        }
     }
 }
