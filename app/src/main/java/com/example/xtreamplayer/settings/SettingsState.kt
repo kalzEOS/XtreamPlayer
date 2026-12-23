@@ -75,6 +75,7 @@ data class SettingsState(
     val appFont: AppFont = AppFont.DEFAULT,
     val uiScale: Float = UI_SCALE_BASE,
     val fontScale: Float = 1.0f,
+    val listViewEnabled: Boolean = false,
     val clockFormat: ClockFormatOption = ClockFormatOption.AM_PM,
     val openSubtitlesApiKey: String = "",
     val openSubtitlesUserAgent: String = "",
