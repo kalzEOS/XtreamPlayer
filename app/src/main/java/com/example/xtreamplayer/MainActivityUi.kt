@@ -21,6 +21,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.OptIn
 import androidx.compose.foundation.background
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
@@ -70,11 +71,15 @@ import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalConfiguration
@@ -4953,11 +4958,15 @@ private fun PagedContentList(
 private fun ContentListItem(
         item: ContentItem,
         focusRequester: FocusRequester?,
+        additionalFocusRequesters: List<FocusRequester> = emptyList(),
         isFavorite: Boolean,
+        trailingLabel: String? = null,
         onActivate: () -> Unit,
         onFocused: () -> Unit,
         onMoveLeft: () -> Unit,
         onMoveRight: () -> Unit,
+        onMoveUp: (() -> Unit)? = null,
+        onMenuAction: (() -> Unit)? = null,
         onLongClick: (() -> Unit)? = null
 ) {
     val interactionSource = remember { MutableInteractionSource() }
@@ -4996,9 +5005,10 @@ private fun ContentListItem(
                     Modifier.fillMaxWidth()
                             .height(72.dp)
                             .then(
-                                    if (focusRequester != null)
-                                            Modifier.focusRequester(focusRequester)
-                                    else Modifier
+                                    (listOfNotNull(focusRequester) + additionalFocusRequesters)
+                                            .fold<FocusRequester, Modifier>(Modifier) { modifier, requester ->
+                                                modifier.focusRequester(requester)
+                                            }
                             )
                             .focusable(interactionSource = interactionSource)
                             .onKeyEvent {
@@ -5015,6 +5025,14 @@ private fun ContentListItem(
                                             }
                                             it.key == Key.DirectionRight -> {
                                                 onMoveRight()
+                                                true
+                                            }
+                                            it.key == Key.DirectionUp && onMoveUp != null -> {
+                                                onMoveUp()
+                                                true
+                                            }
+                                            it.key == Key.Menu && onMenuAction != null -> {
+                                                onMenuAction()
                                                 true
                                             }
                                             isSelectKey -> {
@@ -5110,6 +5128,15 @@ private fun ContentListItem(
                         maxLines = 1
                 )
             }
+            if (trailingLabel != null) {
+                Text(
+                        text = trailingLabel,
+                        color = AppTheme.colors.textSecondary,
+                        fontSize = 11.sp,
+                        fontFamily = AppTheme.fontFamily,
+                        maxLines = 1
+                )
+            }
             if (isFavorite) {
                 Icon(
                         painter = painterResource(R.drawable.ic_favorite),
@@ -5118,6 +5145,116 @@ private fun ContentListItem(
                         modifier = Modifier.size(16.dp)
                 )
             }
+        }
+    }
+}
+
+@Composable
+private fun ContentViewToggle(
+        isListView: Boolean,
+        focusRequester: FocusRequester,
+        onToggle: () -> Unit,
+        onMoveLeft: () -> Unit,
+        onMoveRight: () -> Unit,
+        onMoveDown: () -> Unit
+) {
+    val interactionSource = remember { MutableInteractionSource() }
+    val isFocused by interactionSource.collectIsFocusedAsState()
+    val shape = RoundedCornerShape(10.dp)
+    Box(
+            modifier =
+                    Modifier.width(100.dp)
+                            .height(32.dp)
+                            .focusRequester(focusRequester)
+                            .focusable(interactionSource = interactionSource)
+                            .onPreviewKeyEvent {
+                                if (it.type != KeyEventType.KeyDown) {
+                                    false
+                                } else {
+                                    when (it.key) {
+                                        Key.DirectionLeft -> {
+                                            onMoveLeft()
+                                            true
+                                        }
+                                        Key.DirectionRight -> {
+                                            onMoveRight()
+                                            true
+                                        }
+                                        Key.DirectionDown -> {
+                                            onMoveDown()
+                                            true
+                                        }
+                                        Key.Enter, Key.NumPadEnter, Key.DirectionCenter -> {
+                                            onToggle()
+                                            true
+                                        }
+                                        else -> false
+                                    }
+                                }
+                            }
+                            .clickable(
+                                    interactionSource = interactionSource,
+                                    indication = null,
+                                    onClick = onToggle
+                            )
+                            .background(
+                                    if (isFocused) AppTheme.colors.accent else AppTheme.colors.surfaceAlt,
+                                    shape
+                            )
+                            .border(
+                                    1.dp,
+                                    if (isFocused) AppTheme.colors.focus else AppTheme.colors.borderStrong,
+                                    shape
+                            ),
+            contentAlignment = Alignment.Center
+    ) {
+        Row(
+                horizontalArrangement = Arrangement.spacedBy(7.dp),
+                verticalAlignment = Alignment.CenterVertically
+        ) {
+            val iconColor = if (isFocused) AppTheme.colors.textOnAccent else AppTheme.colors.textPrimary
+            Canvas(modifier = Modifier.size(14.dp)) {
+                val stroke = 1.25.dp.toPx()
+                if (isListView) {
+                    val cell = 3.5.dp.toPx()
+                    val gap = 2.dp.toPx()
+                    repeat(2) { row ->
+                        repeat(2) { column ->
+                            drawRoundRect(
+                                    color = iconColor,
+                                    topLeft =
+                                            Offset(
+                                                    2.5.dp.toPx() + column * (cell + gap),
+                                                    2.5.dp.toPx() + row * (cell + gap)
+                                            ),
+                                    size = Size(cell, cell),
+                                    cornerRadius = CornerRadius(1.dp.toPx()),
+                                    style = Stroke(width = stroke)
+                            )
+                        }
+                    }
+                } else {
+                    repeat(3) { row ->
+                        val y = 3.5.dp.toPx() + row * 3.5.dp.toPx()
+                        drawCircle(color = iconColor, radius = 1.dp.toPx(), center = Offset(2.5.dp.toPx(), y))
+                        drawLine(
+                                color = iconColor,
+                                start = Offset(5.dp.toPx(), y),
+                                end = Offset(12.5.dp.toPx(), y),
+                                strokeWidth = stroke,
+                                cap = StrokeCap.Round
+                        )
+                    }
+                }
+            }
+            Text(
+                    text = if (isListView) "Cards" else "List",
+                    color = if (isFocused) AppTheme.colors.textOnAccent else AppTheme.colors.textPrimary,
+                    fontSize = 13.sp,
+                    fontFamily = AppTheme.fontFamily,
+                    fontWeight = FontWeight.SemiBold,
+                    letterSpacing = 0.5.sp
+            )
         }
     }
 }
@@ -5728,7 +5865,8 @@ private fun CategoryCard(
         onMoveDown: (() -> Unit)? = null,
         onLongClick: (() -> Unit)? = null,
         forceDarkText: Boolean = false,
-        useContrastText: Boolean = false
+        useContrastText: Boolean = false,
+        isListItem: Boolean = false
 ) {
     val interactionSource = remember { MutableInteractionSource() }
     val isFocused by interactionSource.collectIsFocusedAsState()
@@ -5772,7 +5910,7 @@ private fun CategoryCard(
     Box(
             modifier =
                     Modifier.fillMaxWidth()
-                            .aspectRatio(16f / 9f)
+                            .then(if (isListItem) Modifier.height(72.dp) else Modifier.aspectRatio(16f / 9f))
                             .then(
                                     if (focusRequester != null) {
                                         Modifier.focusRequester(focusRequester)
@@ -5863,8 +6001,58 @@ private fun CategoryCard(
                             .background(backgroundColor)
                             .border(1.dp, borderColor, shape)
                             .padding(2.dp),
-            contentAlignment = Alignment.BottomStart
+            contentAlignment = if (isListItem) Alignment.CenterStart else Alignment.BottomStart
     ) {
+        if (isListItem) {
+            Row(
+                    modifier = Modifier.fillMaxSize().padding(horizontal = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+            ) {
+                if (imageRequest != null) {
+                    AsyncImage(
+                            model = imageRequest,
+                            contentDescription = null,
+                            contentScale = ContentScale.Crop,
+                            filterQuality = FilterQuality.Low,
+                            modifier =
+                                    Modifier.size(50.dp)
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .border(1.dp, colors.textPrimary.copy(alpha = 0.4f), RoundedCornerShape(10.dp))
+                    )
+                } else if (thumbnail != null) {
+                    Box(
+                            modifier =
+                                    Modifier.size(50.dp)
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .background(thumbnail.brush)
+                                            .border(1.dp, colors.textPrimary.copy(alpha = 0.4f), RoundedCornerShape(10.dp)),
+                            contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                                painter = painterResource(thumbnail.iconRes),
+                                contentDescription = null,
+                                tint = colors.textPrimary,
+                                modifier = Modifier.size(24.dp)
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.width(12.dp))
+                Text(
+                        text = label,
+                        color = labelColor,
+                        fontSize = 16.sp,
+                        fontFamily = AppTheme.fontFamily,
+                        fontWeight = FontWeight.SemiBold,
+                        letterSpacing = 0.3.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                )
+                if (isFavorite) {
+                    FavoriteIndicator(modifier = Modifier.padding(start = 12.dp))
+                }
+            }
+        } else {
         if (imageRequest != null && renderBackdrop) {
             AsyncImage(
                     model = imageRequest,
@@ -5930,7 +6118,7 @@ private fun CategoryCard(
                 )
             }
     }
-    if (isFavorite) {
+    if (isFavorite && !isListItem) {
         FavoriteIndicator(modifier = Modifier.align(Alignment.TopEnd).padding(6.dp))
     }
     val labelStripColor = cardTextStripColor(colors, labelColor)
@@ -5950,7 +6138,14 @@ private fun CategoryCard(
                 letterSpacing = 0.3.sp
         )
     }
+        }
     }
+}
+
+private enum class CategoryTypeTabIcon {
+    LIVE,
+    MOVIES,
+    SERIES
 }
 
 @Composable
@@ -5958,6 +6153,7 @@ private fun CategoryTypeTab(
         label: String,
         selected: Boolean,
         focusRequester: FocusRequester?,
+        icon: CategoryTypeTabIcon? = null,
         onFocused: (() -> Unit)? = null,
         onActivate: () -> Unit,
         onMoveLeft: (() -> Unit)? = null,
@@ -6055,14 +6251,86 @@ private fun CategoryTypeTab(
                             )
                             .padding(horizontal = 14.dp, vertical = 6.dp)
     ) {
-        Text(
-                text = label,
-                color = textColor,
-                fontSize = 13.sp,
-                fontFamily = AppTheme.fontFamily,
-                fontWeight = FontWeight.SemiBold,
-                letterSpacing = 0.6.sp
-        )
+        Row(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
+        ) {
+            if (icon != null) {
+                Canvas(modifier = Modifier.size(14.dp)) {
+                    val color = textColor
+                    val stroke = 1.25.dp.toPx()
+                    when (icon) {
+                        CategoryTypeTabIcon.LIVE -> {
+                            drawRoundRect(
+                                    color = color,
+                                    topLeft = Offset(1.5.dp.toPx(), 2.dp.toPx()),
+                                    size = Size(11.dp.toPx(), 8.dp.toPx()),
+                                    cornerRadius = CornerRadius(1.5.dp.toPx()),
+                                    style = Stroke(width = stroke)
+                            )
+                            drawLine(
+                                    color = color,
+                                    start = Offset(4.dp.toPx(), 11.5.dp.toPx()),
+                                    end = Offset(10.dp.toPx(), 11.5.dp.toPx()),
+                                    strokeWidth = stroke,
+                                    cap = StrokeCap.Round
+                            )
+                        }
+                        CategoryTypeTabIcon.MOVIES -> {
+                            drawRoundRect(
+                                    color = color,
+                                    topLeft = Offset(1.5.dp.toPx(), 2.dp.toPx()),
+                                    size = Size(11.dp.toPx(), 10.dp.toPx()),
+                                    cornerRadius = CornerRadius(1.dp.toPx()),
+                                    style = Stroke(width = stroke)
+                            )
+                            drawLine(
+                                    color = color,
+                                    start = Offset(2.dp.toPx(), 5.dp.toPx()),
+                                    end = Offset(12.dp.toPx(), 5.dp.toPx()),
+                                    strokeWidth = stroke
+                            )
+                            drawLine(
+                                    color = color,
+                                    start = Offset(4.dp.toPx(), 2.5.dp.toPx()),
+                                    end = Offset(4.dp.toPx(), 4.5.dp.toPx()),
+                                    strokeWidth = stroke
+                            )
+                            drawLine(
+                                    color = color,
+                                    start = Offset(9.dp.toPx(), 2.5.dp.toPx()),
+                                    end = Offset(9.dp.toPx(), 4.5.dp.toPx()),
+                                    strokeWidth = stroke
+                            )
+                        }
+                        CategoryTypeTabIcon.SERIES -> {
+                            drawRoundRect(
+                                    color = color,
+                                    topLeft = Offset(1.dp.toPx(), 1.5.dp.toPx()),
+                                    size = Size(9.dp.toPx(), 7.dp.toPx()),
+                                    cornerRadius = CornerRadius(1.dp.toPx()),
+                                    style = Stroke(width = stroke)
+                            )
+                            drawRoundRect(
+                                    color = color,
+                                    topLeft = Offset(4.dp.toPx(), 5.5.dp.toPx()),
+                                    size = Size(9.dp.toPx(), 7.dp.toPx()),
+                                    cornerRadius = CornerRadius(1.dp.toPx()),
+                                    style = Stroke(width = stroke)
+                            )
+                        }
+                    }
+                }
+            }
+            Text(
+                    text = label,
+                    color = textColor,
+                    fontSize = 13.sp,
+                    fontFamily = AppTheme.fontFamily,
+                    fontWeight = FontWeight.SemiBold,
+                    letterSpacing = 0.6.sp
+            )
+        }
     }
 }
 
@@ -6231,6 +6499,7 @@ fun SectionScreen(
         contentRepository: ContentRepository,
         authConfig: AuthConfig,
         settings: SettingsState,
+        onListViewChanged: (Boolean) -> Unit = {},
         navLayoutExpanded: Boolean,
         isPlaybackActive: Boolean,
         continueWatchingEntries: List<ContinueWatchingEntry>,
@@ -6272,8 +6541,10 @@ fun SectionScreen(
     var lastAllFocusedKey by remember(section) { mutableStateOf<String?>(null) }
     val searchFocusRequester = remember { FocusRequester() }
     val searchDownContentFocusRequester = remember { FocusRequester() }
+    val viewToggleFocusRequester = remember { FocusRequester() }
     val episodesFocusRequester = remember { FocusRequester() }
     val gridState = rememberLazyGridState()
+    val listState = rememberLazyListState()
     var pendingEpisodeFocus by remember { mutableStateOf(false) }
     LaunchedEffect(section) {
         selectedSeries = null
@@ -6315,6 +6586,21 @@ fun SectionScreen(
                 }
             }
     val lazyItems = pagerFlow.collectAsLazyPagingItems()
+    val searchDownTargetIndex =
+            if (lazyItems.itemCount == 0) -1
+            else if (settings.listViewEnabled) 0
+            else (columns - 1).coerceAtMost(lazyItems.itemCount - 1)
+    val headerDownFocusRequester =
+            if (settings.listViewEnabled) contentItemFocusRequester
+            else searchDownContentFocusRequester
+
+    LaunchedEffect(settings.listViewEnabled, columns) {
+        if (settings.listViewEnabled) {
+            listState.scrollToItem(gridState.firstVisibleItemIndex.coerceAtLeast(0))
+        } else {
+            gridState.scrollToItem(listState.firstVisibleItemIndex.coerceAtLeast(0))
+        }
+    }
 
     // Don't auto-focus content - user must press Right to navigate there
 
@@ -6435,21 +6721,49 @@ fun SectionScreen(
                             letterSpacing = 1.sp
                     )
                     Spacer(modifier = Modifier.weight(1f))
+                    ContentViewToggle(
+                            isListView = settings.listViewEnabled,
+                            focusRequester = viewToggleFocusRequester,
+                            onToggle = { onListViewChanged(!settings.listViewEnabled) },
+                            onMoveLeft = onMoveLeft,
+                            onMoveRight = { searchFocusRequester.requestFocus() },
+                            onMoveDown = {
+                                if (searchDownTargetIndex >= 0) {
+                                    val focused =
+                                            runCatching {
+                                                headerDownFocusRequester.requestFocus()
+                                            }.getOrDefault(false)
+                                    if (!focused) {
+                                        coroutineScope.launch {
+                                            if (settings.listViewEnabled) {
+                                                runCatching { listState.scrollToItem(searchDownTargetIndex) }
+                                            } else {
+                                                runCatching { gridState.scrollToItem(searchDownTargetIndex) }
+                                            }
+                                            withFrameNanos {}
+                                            runCatching {
+                                                headerDownFocusRequester.requestFocus()
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
                     SearchInput(
                             query = searchState.query,
                             onQueryChange = { searchState.query = it },
                             placeholder = "Search...",
                             focusRequester = searchFocusRequester,
                             modifier = Modifier.width(240.dp),
-                            onMoveLeft = onMoveLeft,
+                            onMoveLeft = { viewToggleFocusRequester.requestFocus() },
                             onMoveDown = {
-                                val targetIndex =
-                                        (columns - 1).coerceAtMost(lazyItems.itemCount - 1)
+                                val targetIndex = searchDownTargetIndex
                                 val hasSearchDownTarget = targetIndex >= 0
                                 val focused =
                                     if (hasSearchDownTarget) {
                                         runCatching {
-                                            searchDownContentFocusRequester.requestFocus()
+                                            headerDownFocusRequester.requestFocus()
                                         }.getOrDefault(false)
                                     } else {
                                         false
@@ -6457,11 +6771,15 @@ fun SectionScreen(
                                 if (!focused) {
                                     if (hasSearchDownTarget) {
                                         coroutineScope.launch {
-                                            runCatching { gridState.scrollToItem(targetIndex) }
+                                                if (settings.listViewEnabled) {
+                                                    runCatching { listState.scrollToItem(targetIndex) }
+                                                } else {
+                                                    runCatching { gridState.scrollToItem(targetIndex) }
+                                                }
                                             withFrameNanos {}
                                             val focusedAfterScroll =
                                                     runCatching {
-                                                        searchDownContentFocusRequester.requestFocus()
+                                                        headerDownFocusRequester.requestFocus()
                                                     }.getOrDefault(false)
                                             if (!focusedAfterScroll) {
                                                 runCatching { contentItemFocusRequester.requestFocus() }
@@ -6513,6 +6831,96 @@ fun SectionScreen(
                                     Modifier.focusRequester(contentItemFocusRequester).focusable()
                     )
                 } else {
+                    if (settings.listViewEnabled) {
+                        LazyColumn(
+                                state = listState,
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.fillMaxWidth().weight(1f)
+                        ) {
+                            items(
+                                    count = lazyItems.itemCount,
+                                    key = { index ->
+                                        lazyItems[index]?.let { "${stableContentKey(it)}#$index" }
+                                                ?: "item-placeholder-$index"
+                                    }
+                            ) { index ->
+                                val item = lazyItems[index]
+                                if (item == null) {
+                                    Box(
+                                            modifier = Modifier.fillMaxWidth().height(72.dp),
+                                            contentAlignment = Alignment.CenterStart
+                                    ) {
+                                        Text(
+                                                text = "Loading...",
+                                                color = AppTheme.colors.textSecondary,
+                                                fontSize = 12.sp,
+                                                fontFamily = AppTheme.fontFamily
+                                        )
+                                    }
+                                } else {
+                                    val itemFocusKey = "${item.contentType.name}:${item.id}"
+                                    val requester =
+                                            when {
+                                                section == Section.ALL && itemFocusKey == lastAllFocusedKey ->
+                                                        resumeFocusRequester
+                                                item.id == resumeFocusId -> resumeFocusRequester
+                                                index == 0 -> contentItemFocusRequester
+                                                index == searchDownTargetIndex -> searchDownContentFocusRequester
+                                                else -> null
+                                            }
+                                    ContentListItem(
+                                            item = item,
+                                            focusRequester = requester,
+                                            additionalFocusRequesters =
+                                                    buildList {
+                                                        if (index == 0 && settings.listViewEnabled) {
+                                                            add(headerDownFocusRequester)
+                                                        }
+                                                        if (item.id == resumeFocusId && requester != resumeFocusRequester) {
+                                                            add(resumeFocusRequester)
+                                                        }
+                                                        if (index == searchDownTargetIndex &&
+                                                                !settings.listViewEnabled &&
+                                                                requester != searchDownContentFocusRequester
+                                                        ) {
+                                                            add(searchDownContentFocusRequester)
+                                                        }
+                                                    },
+                                            isFavorite = isItemFavorite(item),
+                                            onActivate = {
+                                                if (section == Section.ALL) {
+                                                    lastAllFocusedKey = itemFocusKey
+                                                }
+                                                if (item.contentType == ContentType.SERIES &&
+                                                                item.containerExtension.isNullOrBlank()
+                                                ) {
+                                                    pendingSeries = item
+                                                } else if (item.contentType == ContentType.MOVIES) {
+                                                    pendingSeries = null
+                                                    onMovieInfo(item, lazyItems.itemSnapshotList.items)
+                                                } else {
+                                                    pendingSeries = null
+                                                    onPlay(item, lazyItems.itemSnapshotList.items)
+                                                }
+                                            },
+                                            onFocused = {
+                                                if (section == Section.ALL) lastAllFocusedKey = itemFocusKey
+                                                onItemFocused(item)
+                                            },
+                                            onMoveLeft = onMoveLeft,
+                                            onMoveRight = { searchFocusRequester.requestFocus() },
+                                            onMoveUp =
+                                                    if (index == 0) {
+                                                        { searchFocusRequester.requestFocus() }
+                                                    } else {
+                                                        null
+                                                    },
+                                            onLongClick = { onToggleFavorite(item) }
+                                    )
+                                }
+                            }
+                        }
+                    } else {
                     LazyVerticalGrid(
                             columns = GridCells.Fixed(columns),
                             verticalArrangement = Arrangement.spacedBy(16.dp),
@@ -6531,7 +6939,7 @@ fun SectionScreen(
                                     item?.let { "${it.contentType.name}:${it.id}" }
                             val requester =
                                     when {
-                                        index == (columns - 1).coerceAtMost(lazyItems.itemCount - 1) ->
+                                        index == searchDownTargetIndex ->
                                                 searchDownContentFocusRequester
                                         section == Section.ALL &&
                                                 itemFocusKey != null &&
@@ -6628,6 +7036,7 @@ fun SectionScreen(
                                     enabled = selectedSeries == null
                             )
                         }
+                    }
                     }
                 }
             }
@@ -7114,6 +7523,7 @@ fun FavoritesScreen(
         contentRepository: ContentRepository,
         authConfig: AuthConfig,
         settings: SettingsState,
+        onListViewChanged: (Boolean) -> Unit = {},
         navLayoutExpanded: Boolean,
         isPlaybackActive: Boolean,
         favoriteContentItems: List<ContentItem>,
@@ -7174,6 +7584,10 @@ fun FavoritesScreen(
     var selectedCategoryContentCount by remember { mutableIntStateOf(0) }
     val gridState = rememberLazyGridState()
     val categoryContentGridState = rememberLazyGridState()
+    val listState = rememberLazyListState()
+    val favoriteCategoryListState = rememberLazyListState()
+    val categoryContentListState = rememberLazyListState()
+    val viewToggleFocusRequester = remember { FocusRequester() }
     val sortedContent =
             remember(favoriteContentItems) {
                 favoriteContentItems.sortedBy { it.title.lowercase() }
@@ -7277,6 +7691,25 @@ fun FavoritesScreen(
         }
     }
 
+    LaunchedEffect(settings.listViewEnabled) {
+        if (settings.listViewEnabled) {
+            listState.scrollToItem(gridState.firstVisibleItemIndex.coerceAtLeast(0))
+            favoriteCategoryListState.scrollToItem(gridState.firstVisibleItemIndex.coerceAtLeast(0))
+            categoryContentListState.scrollToItem(
+                    categoryContentGridState.firstVisibleItemIndex.coerceAtLeast(0)
+            )
+        } else {
+            val favoritesGridIndex =
+                    if (activeView == FavoritesView.CATEGORIES) {
+                        favoriteCategoryListState.firstVisibleItemIndex
+                    } else {
+                        listState.firstVisibleItemIndex
+                    }
+            gridState.scrollToItem(favoritesGridIndex.coerceAtLeast(0))
+            categoryContentGridState.scrollToItem(categoryContentListState.firstVisibleItemIndex.coerceAtLeast(0))
+        }
+    }
+
     LaunchedEffect(
             pendingViewFocus,
             activeView,
@@ -7353,6 +7786,23 @@ fun FavoritesScreen(
                 )
                 Spacer(modifier = Modifier.weight(1f))
                 if (activeView != FavoritesView.MENU) {
+                    ContentViewToggle(
+                            isListView = settings.listViewEnabled,
+                            focusRequester = viewToggleFocusRequester,
+                            onToggle = { onListViewChanged(!settings.listViewEnabled) },
+                            onMoveLeft = onMoveLeft,
+                            onMoveRight = { backFocusRequester.requestFocus() },
+                            onMoveDown = {
+                                val target =
+                                        when {
+                                            selectedCategory != null -> contentItemFocusRequester
+                                            activeView == FavoritesView.ITEMS -> itemsFirstFocusRequester
+                                            else -> contentItemFocusRequester
+                                        }
+                                target.requestFocus()
+                            }
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
                     val backMoveDown: () -> Unit = {
                         val targetIndex =
                                 when {
@@ -7363,34 +7813,61 @@ fun FavoritesScreen(
                                                 } else {
                                                     posterColumns
                                                 }
-                                        (contentColumns - 1).coerceAtMost(selectedCategoryContentCount - 1)
+                                        (if (settings.listViewEnabled) 0 else contentColumns - 1)
+                                                .coerceAtMost(selectedCategoryContentCount - 1)
                                     }
                                     activeView == FavoritesView.ITEMS ->
-                                            (posterColumns - 1).coerceAtMost(sortedContent.lastIndex)
+                                            (if (settings.listViewEnabled) 0 else posterColumns - 1)
+                                                    .coerceAtMost(sortedContent.lastIndex)
                                     activeView == FavoritesView.CATEGORIES ->
-                                            (categoryColumns - 1).coerceAtMost(sortedCategories.lastIndex)
+                                            (if (settings.listViewEnabled) 0 else categoryColumns - 1)
+                                                    .coerceAtMost(sortedCategories.lastIndex)
                                     else -> -1
                                 }
                         if (targetIndex < 0) {
                             runCatching { contentItemFocusRequester.requestFocus() }
                         } else {
+                            val targetFocusRequester =
+                                    when {
+                                        !settings.listViewEnabled -> backDownFocusRequester
+                                        selectedCategory != null -> contentItemFocusRequester
+                                        activeView == FavoritesView.ITEMS -> itemsFirstFocusRequester
+                                        activeView == FavoritesView.CATEGORIES -> contentItemFocusRequester
+                                        else -> backDownFocusRequester
+                                    }
                             val focused =
-                                    runCatching { backDownFocusRequester.requestFocus() }
+                                    runCatching { targetFocusRequester.requestFocus() }
                                             .getOrDefault(false)
                             if (!focused) {
                                 coroutineScope.launch {
                                     when {
                                         selectedCategory != null -> {
-                                            runCatching { categoryContentGridState.scrollToItem(targetIndex) }
+                                            if (settings.listViewEnabled) {
+                                                runCatching { categoryContentListState.scrollToItem(targetIndex) }
+                                            } else {
+                                                runCatching { categoryContentGridState.scrollToItem(targetIndex) }
+                                            }
                                         }
-                                        activeView == FavoritesView.ITEMS ||
-                                                activeView == FavoritesView.CATEGORIES -> {
-                                            runCatching { gridState.scrollToItem(targetIndex) }
+                                        activeView == FavoritesView.ITEMS -> {
+                                            if (settings.listViewEnabled) {
+                                                runCatching { listState.scrollToItem(targetIndex) }
+                                            } else {
+                                                runCatching { gridState.scrollToItem(targetIndex) }
+                                            }
+                                        }
+                                        activeView == FavoritesView.CATEGORIES -> {
+                                            if (settings.listViewEnabled) {
+                                                runCatching {
+                                                    favoriteCategoryListState.scrollToItem(targetIndex)
+                                                }
+                                            } else {
+                                                runCatching { gridState.scrollToItem(targetIndex) }
+                                            }
                                         }
                                     }
                                     withFrameNanos {}
                                     val focusedAfterScroll =
-                                            runCatching { backDownFocusRequester.requestFocus() }
+                                            runCatching { targetFocusRequester.requestFocus() }
                                                     .getOrDefault(false)
                                     if (!focusedAfterScroll) {
                                         runCatching { contentItemFocusRequester.requestFocus() }
@@ -7427,7 +7904,7 @@ fun FavoritesScreen(
                                     }
                                 }
                             },
-                            onMoveLeft = onMoveLeft,
+                            onMoveLeft = { viewToggleFocusRequester.requestFocus() },
                             onMoveDown = backMoveDown
                     )
                 }
@@ -7563,6 +8040,73 @@ fun FavoritesScreen(
                             onMoveLeft = onMoveLeft
                     )
                 } else {
+                    if (settings.listViewEnabled) {
+                        LazyColumn(
+                                state = listState,
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.fillMaxWidth().weight(1f)
+                        ) {
+                            items(
+                                    count = sortedContent.size,
+                                    key = { index -> "${stableContentKey(sortedContent[index])}#$index" }
+                            ) { index ->
+                                val item = sortedContent[index]
+                                val seriesCardMeta = rememberSeriesCardMeta(item, contentRepository, authConfig)
+                                val requester =
+                                        when {
+                                            item.id == resumeFocusId -> resumeFocusRequester
+                                            item.id == returnFocusItem?.id -> returnFocusFocusRequester
+                                            index == 0 -> itemsFirstFocusRequester
+                                            else -> null
+                                        }
+                                ContentListItem(
+                                        item = item,
+                                        focusRequester = requester,
+                                        additionalFocusRequesters =
+                                                buildList {
+                                                    if (index == 0 && requester != itemsFirstFocusRequester) {
+                                                        add(itemsFirstFocusRequester)
+                                                    }
+                                                    if (item.id == resumeFocusId && requester != resumeFocusRequester) {
+                                                        add(resumeFocusRequester)
+                                                    }
+                                                    if (item.id == returnFocusItem?.id &&
+                                                            requester != returnFocusFocusRequester
+                                                    ) {
+                                                        add(returnFocusFocusRequester)
+                                                    }
+                                                },
+                                        isFavorite = isItemFavorite(item),
+                                        onActivate = {
+                                            if (item.contentType == ContentType.SERIES &&
+                                                            item.containerExtension.isNullOrBlank()
+                                            ) {
+                                                returnFocusItem = item
+                                                pendingSeries = item
+                                            } else if (item.contentType == ContentType.MOVIES) {
+                                                returnFocusItem = item
+                                                runCatching { returnFocusFocusRequester.requestFocus() }
+                                                pendingSeries = null
+                                                onMovieInfo(item, sortedContent)
+                                            } else {
+                                                pendingSeries = null
+                                                onPlay(item, sortedContent)
+                                            }
+                                        },
+                                        onFocused = { onItemFocused(item) },
+                                        onMoveLeft = onMoveLeft,
+                                        onMoveRight = { backFocusRequester.requestFocus() },
+                                        onMoveUp =
+                                                if (index == 0) {
+                                                    { backFocusRequester.requestFocus() }
+                                                } else {
+                                                    null
+                                                },
+                                        onLongClick = { onToggleFavorite(item) }
+                                )
+                            }
+                        }
+                    } else {
                     LazyVerticalGrid(
                             columns = GridCells.Fixed(posterColumns),
                             verticalArrangement = Arrangement.spacedBy(16.dp),
@@ -7634,6 +8178,7 @@ fun FavoritesScreen(
                                     fontScaleFactor = if (posterHint) posterFontScale else 1f
                             )
                         }
+                    }
                     }
                 }
             } else {
@@ -7789,6 +8334,86 @@ fun FavoritesScreen(
                                     } else {
                                         posterColumns
                                     }
+                            if (settings.listViewEnabled) {
+                                LazyColumn(
+                                        state = categoryContentListState,
+                                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                                        modifier = Modifier.fillMaxWidth().weight(1f)
+                                ) {
+                                    items(
+                                            count = lazyItems.itemCount,
+                                            key = { index ->
+                                                lazyItems[index]?.let { "${stableContentKey(it)}#$index" }
+                                                        ?: "fav-cat-item-placeholder-$index"
+                                            }
+                                    ) { index ->
+                                        val item = lazyItems[index]
+                                        if (item == null) {
+                                            Box(
+                                                    modifier = Modifier.fillMaxWidth().height(72.dp),
+                                                    contentAlignment = Alignment.CenterStart
+                                            ) {
+                                                Text(
+                                                        text = "Loading...",
+                                                        color = AppTheme.colors.textSecondary,
+                                                        fontSize = 12.sp,
+                                                        fontFamily = AppTheme.fontFamily
+                                                )
+                                            }
+                                        } else {
+                                            val requester =
+                                                    when {
+                                                        item.id == resumeFocusId -> resumeFocusRequester
+                                                        item.id == returnFocusItem?.id -> returnFocusFocusRequester
+                                                        index == 0 -> contentItemFocusRequester
+                                                        else -> null
+                                                    }
+                                            ContentListItem(
+                                                    item = item,
+                                                    focusRequester = requester,
+                                                    additionalFocusRequesters =
+                                                            buildList {
+                                                                if (index == 0 && requester != contentItemFocusRequester) {
+                                                                    add(contentItemFocusRequester)
+                                                                }
+                                                                if (item.id == returnFocusItem?.id &&
+                                                                        requester != returnFocusFocusRequester
+                                                                ) {
+                                                                    add(returnFocusFocusRequester)
+                                                                }
+                                                            },
+                                                    isFavorite = isItemFavorite(item),
+                                                    onActivate = {
+                                                        if (category.type == ContentType.SERIES &&
+                                                                        item.containerExtension.isNullOrBlank()
+                                                        ) {
+                                                            returnFocusItem = item
+                                                            pendingSeries = item
+                                                        } else if (category.type == ContentType.MOVIES) {
+                                                            returnFocusItem = item
+                                                            runCatching { returnFocusFocusRequester.requestFocus() }
+                                                            pendingSeries = null
+                                                            onMovieInfo(item, lazyItems.itemSnapshotList.items)
+                                                        } else {
+                                                            pendingSeries = null
+                                                            onPlay(item, lazyItems.itemSnapshotList.items)
+                                                        }
+                                                    },
+                                                    onFocused = { onItemFocused(item) },
+                                                    onMoveLeft = onMoveLeft,
+                                                    onMoveRight = { backFocusRequester.requestFocus() },
+                                                    onMoveUp =
+                                                            if (index == 0) {
+                                                                { backFocusRequester.requestFocus() }
+                                                            } else {
+                                                                null
+                                                            },
+                                                    onLongClick = { onToggleFavorite(item) }
+                                            )
+                                        }
+                                    }
+                                }
+                            } else {
                             LazyVerticalGrid(
                                     columns = GridCells.Fixed(contentColumns),
                                     verticalArrangement = Arrangement.spacedBy(16.dp),
@@ -7894,6 +8519,7 @@ fun FavoritesScreen(
                                     )
                                 }
                             }
+                            }
                         }
                     }
                 } else {
@@ -7911,6 +8537,79 @@ fun FavoritesScreen(
                                 onMoveLeft = onMoveLeft
                         )
                     } else {
+                        if (settings.listViewEnabled) {
+                            LazyColumn(
+                                    state = favoriteCategoryListState,
+                                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                                    modifier = Modifier.fillMaxWidth().weight(1f)
+                            ) {
+                                items(
+                                    count = sortedCategories.size,
+                                    key = { index -> "${stableCategoryKey(sortedCategories[index])}#$index" }
+                                ) { index ->
+                                    val category = sortedCategories[index]
+                                    val isReturnTargetById =
+                                            pendingCategoryReturnFocus &&
+                                                    lastSelectedFavoriteCategoryId != null &&
+                                                    category.id == lastSelectedFavoriteCategoryId
+                                    val isReturnTargetByIndex =
+                                            pendingCategoryReturnFocus &&
+                                                    lastSelectedFavoriteCategoryId == null &&
+                                                    index == lastSelectedFavoriteCategoryIndex
+                                    val categoryThumbnailUrl by
+                                            produceState<String?>(
+                                                    initialValue = null,
+                                                    key1 = category.id,
+                                                    key2 = category.type,
+                                                    key3 = authConfig
+                                            ) {
+                                                value =
+                                                        contentRepository.categoryThumbnail(
+                                                                category.type,
+                                                                category.id,
+                                                                authConfig
+                                                        )
+                                            }
+                                    CategoryCard(
+                                            label = category.name,
+                                            focusRequester =
+                                                    if (isReturnTargetById || isReturnTargetByIndex ||
+                                                                    (!pendingCategoryReturnFocus && index == 0)) {
+                                                        contentItemFocusRequester
+                                                    } else {
+                                                        null
+                                                    },
+                                            isLeftEdge = true,
+                                            isRightEdge = true,
+                                            isFavorite = isCategoryFavorite(category),
+                                            thumbnail = categoryThumbnail(category.type),
+                                            imageUrl = categoryThumbnailUrl,
+                                            onActivate = {
+                                                selectedSeries = null
+                                                lastSelectedFavoriteCategoryId = category.id
+                                                lastSelectedFavoriteCategoryIndex = index
+                                                selectedCategory = category
+                                                pendingCategoryEnterFocus = true
+                                                pendingCategoryReturnFocus = false
+                                            },
+                                            onMoveLeft = onMoveLeft,
+                                            onMoveRight = { backFocusRequester.requestFocus() },
+                                            onMoveUp =
+                                                    if (index == 0) {
+                                                        { backFocusRequester.requestFocus() }
+                                                    } else {
+                                                        null
+                                                    },
+                                            onLongClick = { onToggleCategoryFavorite(category) },
+                                            forceDarkText = category.type == ContentType.LIVE,
+                                            useContrastText =
+                                                    category.type == ContentType.MOVIES ||
+                                                            category.type == ContentType.SERIES,
+                                            isListItem = true
+                                    )
+                                }
+                            }
+                        } else {
                         LazyVerticalGrid(
                                 columns = GridCells.Fixed(categoryColumns),
                                 verticalArrangement = Arrangement.spacedBy(16.dp),
@@ -7993,6 +8692,7 @@ fun FavoritesScreen(
                                 )
                             }
                         }
+                        }
                     }
                 }
             }
@@ -8068,6 +8768,7 @@ fun CategorySectionScreen(
         contentRepository: ContentRepository,
         authConfig: AuthConfig,
         settings: SettingsState,
+        onListViewChanged: (Boolean) -> Unit = {},
         navLayoutExpanded: Boolean,
         isPlaybackActive: Boolean,
         continueWatchingEntries: List<ContinueWatchingEntry>,
@@ -8121,10 +8822,13 @@ fun CategorySectionScreen(
     }
     val categoryColumns = rememberReflowColumns(3, navLayoutExpanded)
     val categoryGridState = rememberLazyGridState()
+    val categoryListState = rememberLazyListState()
     val contentGridState = rememberLazyGridState()
+    val contentListState = rememberLazyListState()
     val tabFocusRequesters = remember { ContentType.entries.map { FocusRequester() } }
     val backTabFocusRequester = remember { FocusRequester() }
     val searchFocusRequester = remember { FocusRequester() }
+    val viewToggleFocusRequester = remember { FocusRequester() }
     val searchDownCategoryFocusRequester = remember { FocusRequester() }
     val searchDownContentFocusRequester = remember { FocusRequester() }
     val episodesFocusRequester = remember { FocusRequester() }
@@ -8158,6 +8862,26 @@ fun CategorySectionScreen(
                 .onSuccess { categories = it }
                 .onFailure { errorMessage = it.message ?: "Failed to load categories" }
         isLoading = false
+    }
+
+    LaunchedEffect(settings.listViewEnabled, selectedCategory?.id) {
+        if (selectedCategory != null) {
+            if (settings.listViewEnabled) {
+                contentListState.scrollToItem(contentGridState.firstVisibleItemIndex.coerceAtLeast(0))
+            } else {
+                contentGridState.scrollToItem(contentListState.firstVisibleItemIndex.coerceAtLeast(0))
+            }
+        }
+    }
+
+    LaunchedEffect(settings.listViewEnabled) {
+        if (selectedCategory == null) {
+            if (settings.listViewEnabled) {
+                categoryListState.scrollToItem(categoryGridState.firstVisibleItemIndex.coerceAtLeast(0))
+            } else {
+                categoryGridState.scrollToItem(categoryListState.firstVisibleItemIndex.coerceAtLeast(0))
+            }
+        }
     }
 
     LaunchedEffect(pendingSeries?.streamId, authConfig) {
@@ -8212,7 +8936,10 @@ fun CategorySectionScreen(
                     filteredCategories.indexOfFirst { it.id == targetId }
                 }?.takeIf { it >= 0 } ?: lastSelectedCategoryIndex.coerceIn(0, filteredCategories.lastIndex)
         if (returnTargetIndex > 0) {
-            runCatching { categoryGridState.scrollToItem(returnTargetIndex) }
+            runCatching {
+                if (settings.listViewEnabled) categoryListState.scrollToItem(returnTargetIndex)
+                else categoryGridState.scrollToItem(returnTargetIndex)
+            }
         }
         // Request the tracked category card focus (or fallback card) once it is attached.
         repeat(10) {
@@ -8272,6 +8999,12 @@ fun CategorySectionScreen(
                                 label = type.label,
                                 selected = activeType == type,
                                 focusRequester = requester,
+                                icon =
+                                        when (type) {
+                                            ContentType.LIVE -> CategoryTypeTabIcon.LIVE
+                                            ContentType.MOVIES -> CategoryTypeTabIcon.MOVIES
+                                            ContentType.SERIES -> CategoryTypeTabIcon.SERIES
+                                        },
                                 onActivate = { activeType = type },
                                 onMoveLeft =
                                         if (index > 0) {
@@ -8285,10 +9018,121 @@ fun CategorySectionScreen(
                                         if (index < tabFocusRequesters.lastIndex) {
                                             { tabFocusRequesters[index + 1].requestFocus() }
                                         } else {
-                                            null
+                                            { viewToggleFocusRequester.requestFocus() }
                                         }
                         )
                     }
+                }
+
+                val searchContent: @Composable () -> Unit = {
+                    SearchInput(
+                            query = searchState.query,
+                            onQueryChange = { searchState.query = it },
+                            placeholder = "Search...",
+                            focusRequester = searchFocusRequester,
+                            modifier = Modifier.width(240.dp).height(32.dp),
+                            onMoveLeft = { viewToggleFocusRequester.requestFocus() },
+                            onMoveRight = {
+                                if (selectedCategory != null) {
+                                    backTabFocusRequester.requestFocus()
+                                } else {
+                                    selectedTypeTabFocusRequester?.requestFocus()
+                                            ?: tabFocusRequesters.firstOrNull()?.requestFocus()
+                                }
+                            },
+                            onMoveUp = {
+                                if (selectedCategory != null) {
+                                    backTabFocusRequester.requestFocus()
+                                } else {
+                                    selectedTypeTabFocusRequester?.requestFocus()
+                                            ?: tabFocusRequesters.firstOrNull()?.requestFocus()
+                                }
+                            },
+                            onMoveDown = {
+                                if (selectedSeries != null) {
+                                    pendingEpisodeFocus = true
+                                } else if (selectedCategory != null) {
+                                    val targetIndex =
+                                            (if (settings.listViewEnabled) 0 else posterColumns - 1)
+                                                    .coerceAtMost(selectedCategoryContentCount - 1)
+                                    val focused =
+                                            if (targetIndex >= 0) {
+                                                runCatching {
+                                                    if (settings.listViewEnabled) contentItemFocusRequester.requestFocus()
+                                                    else searchDownContentFocusRequester.requestFocus()
+                                                }.getOrDefault(false)
+                                            } else {
+                                                false
+                                            }
+                                    if (!focused) {
+                                        if (targetIndex >= 0) {
+                                            coroutineScope.launch {
+                                                if (settings.listViewEnabled) {
+                                                    runCatching { contentListState.scrollToItem(targetIndex) }
+                                                } else {
+                                                    runCatching { contentGridState.scrollToItem(targetIndex) }
+                                                }
+                                                withFrameNanos {}
+                                                val focusedAfterScroll =
+                                                        runCatching {
+                                                            if (settings.listViewEnabled) contentItemFocusRequester.requestFocus()
+                                                            else searchDownContentFocusRequester.requestFocus()
+                                                        }.getOrDefault(false)
+                                                if (!focusedAfterScroll) {
+                                                    runCatching { contentItemFocusRequester.requestFocus() }
+                                                }
+                                            }
+                                        } else {
+                                            runCatching { contentItemFocusRequester.requestFocus() }
+                                        }
+                                    }
+                                } else {
+                                    val targetIndex =
+                                            (if (settings.listViewEnabled) 0 else categoryColumns - 1)
+                                                    .coerceAtMost(filteredCategoryCount - 1)
+                                    val focused =
+                                            if (targetIndex >= 0) {
+                                                runCatching {
+                                                    if (settings.listViewEnabled) {
+                                                        contentItemFocusRequester.requestFocus()
+                                                    } else {
+                                                        searchDownCategoryFocusRequester.requestFocus()
+                                                    }
+                                                }.getOrDefault(false)
+                                            } else {
+                                                false
+                                            }
+                                    if (!focused) {
+                                        if (targetIndex >= 0) {
+                                            coroutineScope.launch {
+                                                runCatching {
+                                                    if (settings.listViewEnabled) {
+                                                        categoryListState.scrollToItem(targetIndex)
+                                                    } else {
+                                                        categoryGridState.scrollToItem(targetIndex)
+                                                    }
+                                                }
+                                                withFrameNanos {}
+                                                val focusedAfterScroll =
+                                                        runCatching {
+                                                            if (settings.listViewEnabled) {
+                                                                contentItemFocusRequester.requestFocus()
+                                                            } else {
+                                                                searchDownCategoryFocusRequester.requestFocus()
+                                                            }
+                                                        }.getOrDefault(false)
+                                                if (!focusedAfterScroll) {
+                                                    runCatching { contentItemFocusRequester.requestFocus() }
+                                                }
+                                            }
+                                        } else {
+                                            runCatching { contentItemFocusRequester.requestFocus() }
+                                        }
+                                    }
+                                }
+                            },
+                            onSearch = { searchState.performSearch() }
+                    )
                 }
 
                 if (useStackedHeader) {
@@ -8308,6 +9152,23 @@ fun CategorySectionScreen(
                                     verticalAlignment = Alignment.CenterVertically
                             ) {
                                 tabsContent()
+                                ContentViewToggle(
+                                        isListView = settings.listViewEnabled,
+                                        focusRequester = viewToggleFocusRequester,
+                                        onToggle = { onListViewChanged(!settings.listViewEnabled) },
+                                        onMoveLeft = { tabFocusRequesters.last().requestFocus() },
+                                        onMoveRight = { searchFocusRequester.requestFocus() },
+                                        onMoveDown = {
+                                            if (selectedCategory != null) {
+                                                contentItemFocusRequester.requestFocus()
+                                            } else if (settings.listViewEnabled) {
+                                                contentItemFocusRequester.requestFocus()
+                                            } else {
+                                                searchDownCategoryFocusRequester.requestFocus()
+                                            }
+                                        }
+                                )
+                                searchContent()
                             }
                         }
                     }
@@ -8326,111 +9187,33 @@ fun CategorySectionScreen(
                         )
                         Spacer(modifier = Modifier.weight(1f))
                         if (selectedSeries == null) {
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Row(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                            ) {
                                 tabsContent()
+                                ContentViewToggle(
+                                        isListView = settings.listViewEnabled,
+                                        focusRequester = viewToggleFocusRequester,
+                                        onToggle = { onListViewChanged(!settings.listViewEnabled) },
+                                        onMoveLeft = { tabFocusRequesters.last().requestFocus() },
+                                        onMoveRight = { searchFocusRequester.requestFocus() },
+                                        onMoveDown = {
+                                            if (selectedCategory != null) {
+                                                contentItemFocusRequester.requestFocus()
+                                            } else if (settings.listViewEnabled) {
+                                                contentItemFocusRequester.requestFocus()
+                                            } else {
+                                                searchDownCategoryFocusRequester.requestFocus()
+                                            }
+                                        }
+                                )
+                                searchContent()
                             }
                         }
                     }
                 }
                 Spacer(modifier = Modifier.height(8.dp))
-                if (selectedSeries == null) {
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                        SearchInput(
-                                query = searchState.query,
-                                onQueryChange = { searchState.query = it },
-                                placeholder = "Search...",
-                                focusRequester = searchFocusRequester,
-                                modifier = Modifier.width(240.dp),
-                                onMoveLeft = onMoveLeft,
-                                onMoveRight = {
-                                    if (selectedCategory != null) {
-                                        backTabFocusRequester.requestFocus()
-                                    } else {
-                                        selectedTypeTabFocusRequester?.requestFocus()
-                                                ?: tabFocusRequesters.firstOrNull()?.requestFocus()
-                                    }
-                                },
-                                onMoveUp = {
-                                    if (selectedCategory != null) {
-                                        backTabFocusRequester.requestFocus()
-                                    } else {
-                                        selectedTypeTabFocusRequester?.requestFocus()
-                                                ?: tabFocusRequesters.firstOrNull()?.requestFocus()
-                                    }
-                                },
-                                onMoveDown = {
-                                    if (selectedSeries != null) {
-                                        pendingEpisodeFocus = true
-                                    } else if (selectedCategory != null) {
-                                        val targetIndex =
-                                                (posterColumns - 1)
-                                                        .coerceAtMost(selectedCategoryContentCount - 1)
-                                        val focused =
-                                                if (targetIndex >= 0) {
-                                                    runCatching {
-                                                        searchDownContentFocusRequester.requestFocus()
-                                                    }.getOrDefault(false)
-                                                } else {
-                                                    false
-                                                }
-                                        if (!focused) {
-                                            if (targetIndex >= 0) {
-                                                coroutineScope.launch {
-                                                    runCatching { contentGridState.scrollToItem(targetIndex) }
-                                                    withFrameNanos {}
-                                                    val focusedAfterScroll =
-                                                            runCatching {
-                                                                searchDownContentFocusRequester
-                                                                        .requestFocus()
-                                                            }.getOrDefault(false)
-                                                    if (!focusedAfterScroll) {
-                                                        runCatching {
-                                                            contentItemFocusRequester.requestFocus()
-                                                        }
-                                                    }
-                                                }
-                                            } else {
-                                                runCatching { contentItemFocusRequester.requestFocus() }
-                                            }
-                                        }
-                                    } else {
-                                        val targetIndex =
-                                                (categoryColumns - 1)
-                                                        .coerceAtMost(filteredCategoryCount - 1)
-                                        val focused =
-                                                if (targetIndex >= 0) {
-                                                    runCatching {
-                                                        searchDownCategoryFocusRequester.requestFocus()
-                                                    }.getOrDefault(false)
-                                                } else {
-                                                    false
-                                                }
-                                        if (!focused) {
-                                            if (targetIndex >= 0) {
-                                                coroutineScope.launch {
-                                                    runCatching { categoryGridState.scrollToItem(targetIndex) }
-                                                    withFrameNanos {}
-                                                    val focusedAfterScroll =
-                                                            runCatching {
-                                                                searchDownCategoryFocusRequester
-                                                                        .requestFocus()
-                                                            }.getOrDefault(false)
-                                                    if (!focusedAfterScroll) {
-                                                        runCatching {
-                                                            contentItemFocusRequester.requestFocus()
-                                                        }
-                                                    }
-                                                }
-                                            } else {
-                                                runCatching { contentItemFocusRequester.requestFocus() }
-                                            }
-                                        }
-                                    }
-                                },
-                                onSearch = { searchState.performSearch() }
-                        )
-                    }
-                }
             }
             Spacer(modifier = Modifier.height(8.dp))
             if (selectedCategory != null) {
@@ -8594,6 +9377,73 @@ fun CategorySectionScreen(
                                             else Modifier
                             )
                         } else {
+                            if (settings.listViewEnabled) {
+                                LazyColumn(
+                                        state = contentListState,
+                                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                                        modifier = Modifier.fillMaxWidth().weight(1f)
+                                ) {
+                                    items(
+                                            count = lazyItems.itemCount,
+                                            key = { index ->
+                                                lazyItems[index]?.let { "${stableContentKey(it)}#$index" }
+                                                        ?: "cat-item-placeholder-$index"
+                                            }
+                                    ) { index ->
+                                        val item = lazyItems[index]
+                                        if (item != null) {
+                                            val requester =
+                                                    when {
+                                                        item.id == lastCategoryContentId || item.id == resumeFocusId ->
+                                                                resumeFocusRequester
+                                                        index == 0 -> contentItemFocusRequester
+                                                        else -> null
+                                                    }
+                                            ContentListItem(
+                                                    item = item,
+                                                    focusRequester = requester,
+                                                    additionalFocusRequesters =
+                                                            buildList {
+                                                                if (index == 0 && requester != contentItemFocusRequester) {
+                                                                    add(contentItemFocusRequester)
+                                                                }
+                                                                if (index == 0 && requester != searchDownContentFocusRequester &&
+                                                                        !settings.listViewEnabled
+                                                                ) {
+                                                                    add(searchDownContentFocusRequester)
+                                                                }
+                                                            },
+                                                    isFavorite = isItemFavorite(item),
+                                                    onActivate = {
+                                                        if (activeType == ContentType.SERIES && item.containerExtension.isNullOrBlank()) {
+                                                            pendingSeries = item
+                                                        } else if (activeType == ContentType.MOVIES) {
+                                                            pendingSeries = null
+                                                            onMovieInfo(item, lazyItems.itemSnapshotList.items)
+                                                        } else {
+                                                            pendingSeries = null
+                                                            onPlay(item, lazyItems.itemSnapshotList.items)
+                                                        }
+                                                    },
+                                                    onFocused = {
+                                                        lastCategoryContentIndex = index
+                                                        lastCategoryContentId = item.id
+                                                        onItemFocused(item)
+                                                    },
+                                                    onMoveLeft = onMoveLeft,
+                                                    onMoveRight = { backTabFocusRequester.requestFocus() },
+                                                    onMoveUp =
+                                                            if (index == 0) {
+                                                                { searchFocusRequester.requestFocus() }
+                                                            } else {
+                                                                null
+                                                            },
+                                                    onLongClick = { onToggleFavorite(item) }
+                                            )
+                                        }
+                                    }
+                                }
+                            } else {
                             LazyVerticalGrid(
                                     columns = GridCells.Fixed(posterColumns),
                                     verticalArrangement = Arrangement.spacedBy(16.dp),
@@ -8714,6 +9564,7 @@ fun CategorySectionScreen(
                                     )
                                 }
                             }
+                            }
                         }
                     }
 
@@ -8831,7 +9682,8 @@ fun CategorySectionScreen(
                 } else {
                     val searchDownIndex =
                             if (filteredCategories.isNotEmpty()) {
-                                (categoryColumns - 1).coerceAtMost(filteredCategories.lastIndex)
+                                (if (settings.listViewEnabled) 0 else categoryColumns - 1)
+                                        .coerceAtMost(filteredCategories.lastIndex)
                             } else {
                                 -1
                             }
@@ -8849,78 +9701,148 @@ fun CategorySectionScreen(
                             } else {
                                 -1
                             }
-                    LazyVerticalGrid(
-                            columns = GridCells.Fixed(categoryColumns),
-                            verticalArrangement = Arrangement.spacedBy(16.dp),
-                            horizontalArrangement = Arrangement.spacedBy(16.dp),
-                            modifier = Modifier.fillMaxWidth().weight(1f),
-                            state = categoryGridState
-                    ) {
-                        items(
-                            count = filteredCategories.size,
-                            key = { index -> "${stableCategoryKey(filteredCategories[index])}#$index" }
-                        ) { index ->
-                            val category = filteredCategories[index]
-                            val requester =
-                                    when {
-                                        pendingCategoryReturnFocus && index == returnTargetIndex ->
-                                                contentItemFocusRequester
-                                        index == searchDownIndex -> searchDownCategoryFocusRequester
-                                        !pendingCategoryReturnFocus && index == 0 ->
-                                                contentItemFocusRequester
-                                        else -> null
-                                    }
-                            val isLeftEdge = index % categoryColumns == 0
-                            val isRightEdge =
-                                    ((index + 1) % categoryColumns == 0) ||
-                                            index == filteredCategories.lastIndex
-                            val isTopRow = index < categoryColumns
-                            val categoryThumbnailUrl by
-                                    produceState<String?>(
-                                            initialValue = null,
-                                            key1 = category.id,
-                                            key2 = category.type,
-                                            key3 = authConfig
-                                    ) {
-                                        value =
-                                                contentRepository.categoryThumbnail(
-                                                        category.type,
-                                                        category.id,
-                                                        authConfig
-                                                )
-                                    }
-                            CategoryCard(
-                                    label = category.name,
-                                    focusRequester = requester,
-                                    isLeftEdge = isLeftEdge,
-                                    isRightEdge = isRightEdge,
-                                    isFavorite = isCategoryFavorite(category),
-                                    thumbnail = categoryThumbnail(category.type),
-                                    imageUrl = categoryThumbnailUrl,
-                                    onActivate = {
-                                        selectedSeries = null
-                                        lastSelectedCategoryId = category.id
-                                        lastSelectedCategoryIndex = index
-                                        selectedCategory = category
-                                        pendingCategoryEnterFocus = true
-                                        pendingCategoryReturnFocus = false
-                                        lastCategoryContentIndex = 0
-                                        lastCategoryContentId = null
-                                    },
-                                    onMoveLeft = onMoveLeft,
-                                    onMoveRight = { searchFocusRequester.requestFocus() },
-                                    onMoveUp =
-                                            if (isTopRow) {
-                                                { searchFocusRequester.requestFocus() }
-                                            } else {
-                                                null
-                                            },
-                                    onLongClick = { onToggleCategoryFavorite(category) },
-                                    forceDarkText = activeType == ContentType.LIVE,
-                                    useContrastText =
-                                            activeType == ContentType.MOVIES ||
-                                                    activeType == ContentType.SERIES
-                            )
+                    if (settings.listViewEnabled) {
+                        LazyColumn(
+                                state = categoryListState,
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.fillMaxWidth().weight(1f)
+                        ) {
+                            items(
+                                count = filteredCategories.size,
+                                key = { index -> "${stableCategoryKey(filteredCategories[index])}#$index" }
+                            ) { index ->
+                                val category = filteredCategories[index]
+                                val requester =
+                                        if (pendingCategoryReturnFocus && index == returnTargetIndex) {
+                                            contentItemFocusRequester
+                                        } else if (!pendingCategoryReturnFocus && index == 0) {
+                                            contentItemFocusRequester
+                                        } else {
+                                            null
+                                        }
+                                val categoryThumbnailUrl by
+                                        produceState<String?>(
+                                                initialValue = null,
+                                                key1 = category.id,
+                                                key2 = category.type,
+                                                key3 = authConfig
+                                        ) {
+                                            value =
+                                                    contentRepository.categoryThumbnail(
+                                                            category.type,
+                                                            category.id,
+                                                            authConfig
+                                                    )
+                                        }
+                                CategoryCard(
+                                        label = category.name,
+                                        focusRequester = requester,
+                                        isLeftEdge = true,
+                                        isRightEdge = true,
+                                        isFavorite = isCategoryFavorite(category),
+                                        thumbnail = categoryThumbnail(category.type),
+                                        imageUrl = categoryThumbnailUrl,
+                                        onActivate = {
+                                            selectedSeries = null
+                                            lastSelectedCategoryId = category.id
+                                            lastSelectedCategoryIndex = index
+                                            selectedCategory = category
+                                            pendingCategoryEnterFocus = true
+                                            pendingCategoryReturnFocus = false
+                                            lastCategoryContentIndex = 0
+                                            lastCategoryContentId = null
+                                        },
+                                        onMoveLeft = onMoveLeft,
+                                        onMoveRight = { searchFocusRequester.requestFocus() },
+                                        onMoveUp =
+                                                if (index == 0) {
+                                                    { searchFocusRequester.requestFocus() }
+                                                } else {
+                                                    null
+                                                },
+                                        onLongClick = { onToggleCategoryFavorite(category) },
+                                        forceDarkText = activeType == ContentType.LIVE,
+                                        useContrastText =
+                                                activeType == ContentType.MOVIES ||
+                                                        activeType == ContentType.SERIES,
+                                        isListItem = true
+                                )
+                            }
+                        }
+                    } else {
+                        LazyVerticalGrid(
+                                columns = GridCells.Fixed(categoryColumns),
+                                verticalArrangement = Arrangement.spacedBy(16.dp),
+                                horizontalArrangement = Arrangement.spacedBy(16.dp),
+                                modifier = Modifier.fillMaxWidth().weight(1f),
+                                state = categoryGridState
+                        ) {
+                            items(
+                                count = filteredCategories.size,
+                                key = { index -> "${stableCategoryKey(filteredCategories[index])}#$index" }
+                            ) { index ->
+                                val category = filteredCategories[index]
+                                val requester =
+                                        when {
+                                            pendingCategoryReturnFocus && index == returnTargetIndex ->
+                                                    contentItemFocusRequester
+                                            index == searchDownIndex -> searchDownCategoryFocusRequester
+                                            !pendingCategoryReturnFocus && index == 0 ->
+                                                    contentItemFocusRequester
+                                            else -> null
+                                        }
+                                val isLeftEdge = index % categoryColumns == 0
+                                val isRightEdge =
+                                        ((index + 1) % categoryColumns == 0) ||
+                                                index == filteredCategories.lastIndex
+                                val isTopRow = index < categoryColumns
+                                val categoryThumbnailUrl by
+                                        produceState<String?>(
+                                                initialValue = null,
+                                                key1 = category.id,
+                                                key2 = category.type,
+                                                key3 = authConfig
+                                        ) {
+                                            value =
+                                                    contentRepository.categoryThumbnail(
+                                                            category.type,
+                                                            category.id,
+                                                            authConfig
+                                                    )
+                                        }
+                                CategoryCard(
+                                        label = category.name,
+                                        focusRequester = requester,
+                                        isLeftEdge = isLeftEdge,
+                                        isRightEdge = isRightEdge,
+                                        isFavorite = isCategoryFavorite(category),
+                                        thumbnail = categoryThumbnail(category.type),
+                                        imageUrl = categoryThumbnailUrl,
+                                        onActivate = {
+                                            selectedSeries = null
+                                            lastSelectedCategoryId = category.id
+                                            lastSelectedCategoryIndex = index
+                                            selectedCategory = category
+                                            pendingCategoryEnterFocus = true
+                                            pendingCategoryReturnFocus = false
+                                            lastCategoryContentIndex = 0
+                                            lastCategoryContentId = null
+                                        },
+                                        onMoveLeft = onMoveLeft,
+                                        onMoveRight = { searchFocusRequester.requestFocus() },
+                                        onMoveUp =
+                                                if (isTopRow) {
+                                                    { searchFocusRequester.requestFocus() }
+                                                } else {
+                                                    null
+                                                },
+                                        onLongClick = { onToggleCategoryFavorite(category) },
+                                        forceDarkText = activeType == ContentType.LIVE,
+                                        useContrastText =
+                                                activeType == ContentType.MOVIES ||
+                                                        activeType == ContentType.SERIES
+                                )
+                            }
                         }
                     }
                 }
@@ -8964,6 +9886,7 @@ fun ContinueWatchingScreen(
         contentRepository: ContentRepository,
         authConfig: AuthConfig,
         settings: SettingsState,
+        onListViewChanged: (Boolean) -> Unit = {},
         navLayoutExpanded: Boolean,
         isPlaybackActive: Boolean,
         continueWatchingItems: List<ContinueWatchingEntry>,
@@ -9084,6 +10007,8 @@ fun ContinueWatchingScreen(
     val clearAllDownFocusRequester = remember { FocusRequester() }
     val returnFocusFocusRequester = remember { FocusRequester() }
     val gridState = rememberLazyGridState()
+    val listState = rememberLazyListState()
+    val viewToggleFocusRequester = remember { FocusRequester() }
     val movieQueueItems =
             remember(displayEntries) {
                 displayEntries.mapNotNull { entry ->
@@ -9168,6 +10093,14 @@ fun ContinueWatchingScreen(
         delay(1500)
         if (!isPlaybackActive) {
             pendingSeriesPlaybackTransition = false
+        }
+    }
+
+    LaunchedEffect(settings.listViewEnabled) {
+        if (settings.listViewEnabled) {
+            listState.scrollToItem(gridState.firstVisibleItemIndex.coerceAtLeast(0))
+        } else {
+            gridState.scrollToItem(listState.firstVisibleItemIndex.coerceAtLeast(0))
         }
     }
 
@@ -9263,7 +10196,19 @@ fun ContinueWatchingScreen(
                     )
                     if (hasItems) {
                         val clearAllDownTargetIndex =
-                                (columns - 1).coerceAtMost(displayEntries.lastIndex)
+                                (if (settings.listViewEnabled) 0 else columns - 1)
+                                        .coerceAtMost(displayEntries.lastIndex)
+                        ContentViewToggle(
+                                isListView = settings.listViewEnabled,
+                                focusRequester = viewToggleFocusRequester,
+                                onToggle = { onListViewChanged(!settings.listViewEnabled) },
+                                onMoveLeft = onMoveLeft,
+                                onMoveRight = { clearAllFocusRequester.requestFocus() },
+                                onMoveDown = {
+                                    runCatching { clearAllDownFocusRequester.requestFocus() }
+                                }
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
                         FocusableButton(
                                 onClick = { showClearDialog = true },
                                 colors =
@@ -9288,10 +10233,10 @@ fun ContinueWatchingScreen(
                                                                 }.getOrDefault(false)
                                                         if (!focused) {
                                                             coroutineScope.launch {
-                                                                runCatching {
-                                                                    gridState.scrollToItem(
-                                                                            clearAllDownTargetIndex
-                                                                    )
+                                                                if (settings.listViewEnabled) {
+                                                                    runCatching { listState.scrollToItem(clearAllDownTargetIndex) }
+                                                                } else {
+                                                                    runCatching { gridState.scrollToItem(clearAllDownTargetIndex) }
                                                                 }
                                                                 withFrameNanos {}
                                                                 val focusedAfterScroll =
@@ -9370,7 +10315,107 @@ fun ContinueWatchingScreen(
                     )
                 } else {
                     val clearAllDownTargetIndex =
-                            (columns - 1).coerceAtMost(displayEntries.lastIndex)
+                            (if (settings.listViewEnabled) 0 else columns - 1)
+                                    .coerceAtMost(displayEntries.lastIndex)
+                    if (settings.listViewEnabled) {
+                        LazyColumn(
+                                state = listState,
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.fillMaxWidth().weight(1f)
+                        ) {
+                            items(
+                                    count = displayEntries.size,
+                                    key = { index -> displayEntries[index].key }
+                            ) { index ->
+                                val entry = displayEntries[index]
+                                val resolvedParent = resolvedParents[entry.key]
+                                val item = resolvedParent ?: entry.displayItem
+                                val progressPercent =
+                                        if (entry.durationMs > 0) {
+                                            ((entry.positionMs * 100) / entry.durationMs).toInt()
+                                        } else {
+                                            0
+                                        }
+                                val requester =
+                                        when {
+                                            item.id == resumeFocusId -> resumeFocusRequester
+                                            item.id == returnFocusItem?.id -> returnFocusFocusRequester
+                                            index == clearAllDownTargetIndex -> clearAllDownFocusRequester
+                                            index == 0 -> contentItemFocusRequester
+                                            else -> null
+                                        }
+                                ContentListItem(
+                                        item = item,
+                                        focusRequester = requester,
+                                        additionalFocusRequesters =
+                                                buildList {
+                                                    if (index == 0 && requester != contentItemFocusRequester) {
+                                                        add(contentItemFocusRequester)
+                                                    }
+                                                    if (item.id == resumeFocusId && requester != resumeFocusRequester) {
+                                                        add(resumeFocusRequester)
+                                                    }
+                                                    if (item.id == returnFocusItem?.id &&
+                                                            requester != returnFocusFocusRequester
+                                                    ) {
+                                                        add(returnFocusFocusRequester)
+                                                    }
+                                                },
+                                        isFavorite = isItemFavorite(item),
+                                        trailingLabel = "$progressPercent% watched",
+                                        onActivate = {
+                                            when (entry.resumeItem.contentType) {
+                                                ContentType.MOVIES -> {
+                                                    returnFocusItem = item
+                                                    runCatching { returnFocusFocusRequester.requestFocus() }
+                                                    onMovieInfo(item, movieQueueItems)
+                                                }
+                                                ContentType.SERIES -> {
+                                                    if (!firstSeriesLaunchLoadingShown) {
+                                                        showFirstSeriesLaunchLoading = true
+                                                    }
+                                                    val seriesItem =
+                                                            resolvedParent ?: entry.parentItem ?: item.takeIf {
+                                                                it.contentType == ContentType.SERIES &&
+                                                                        it.containerExtension.isNullOrBlank()
+                                                            }
+                                                    if (seriesItem != null) {
+                                                        returnFocusItem = item
+                                                        pendingResumeItem = entry.resumeItem
+                                                        pendingResumePositionMs = entry.positionMs
+                                                        pendingSeries = seriesItem
+                                                    } else {
+                                                        coroutineScope.launch {
+                                                            val resolved = resolveSeriesParent(entry.resumeItem)
+                                                            if (resolved != null) {
+                                                                resolvedParents[entry.key] = resolved
+                                                                returnFocusItem = item
+                                                                pendingResumeItem = entry.resumeItem
+                                                                pendingResumePositionMs = entry.positionMs
+                                                                pendingSeriesInfo = null
+                                                                pendingSeries = resolved
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                                else -> onPlay(entry.resumeItem, entry.positionMs, entry.parentItem)
+                                            }
+                                        },
+                                        onFocused = { onItemFocused(item) },
+                                        onMoveLeft = onMoveLeft,
+                                        onMoveRight = { clearAllFocusRequester.requestFocus() },
+                                        onMoveUp =
+                                                if (index == 0) {
+                                                    { clearAllFocusRequester.requestFocus() }
+                                                } else {
+                                                    null
+                                                },
+                                        onMenuAction = { entry.sourceItems.forEach(onRemoveEntry) },
+                                        onLongClick = { onToggleFavorite(item) }
+                                )
+                            }
+                        }
+                    } else {
                     LazyVerticalGrid(
                             columns = GridCells.Fixed(columns),
                             verticalArrangement = Arrangement.spacedBy(16.dp),
@@ -9468,6 +10513,7 @@ fun ContinueWatchingScreen(
                                     onRemove = { entry.sourceItems.forEach(onRemoveEntry) }
                             )
                         }
+                    }
                     }
                 }
             }

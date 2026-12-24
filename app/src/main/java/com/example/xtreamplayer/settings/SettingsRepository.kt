@@ -48,6 +48,7 @@ class SettingsRepository(private val context: Context) {
         val appFont = parseAppFont(prefs[Keys.APP_FONT])
         val uiScale = resolveUiScale(prefs)
         val fontScale = (prefs[Keys.FONT_SCALE] ?: 1.0f).coerceIn(0.7f, 1.4f)
+        val listViewEnabled = prefs[Keys.LIST_VIEW_ENABLED] ?: false
         val clockFormat = parseClockFormat(prefs[Keys.CLOCK_FORMAT])
         val openSubtitlesApiKey = prefs[Keys.OPENSUBTITLES_API_KEY] ?: ""
         val openSubtitlesUserAgent = prefs[Keys.OPENSUBTITLES_USER_AGENT] ?: ""
@@ -74,6 +75,7 @@ class SettingsRepository(private val context: Context) {
             appFont = appFont,
             uiScale = uiScale,
             fontScale = fontScale,
+            listViewEnabled = listViewEnabled,
             clockFormat = clockFormat,
             openSubtitlesApiKey = openSubtitlesApiKey,
             openSubtitlesUserAgent = openSubtitlesUserAgent,
@@ -260,6 +262,12 @@ class SettingsRepository(private val context: Context) {
         cacheBootSettings(fontScale = scale.coerceIn(0.7f, 1.4f))
     }
 
+    suspend fun setListViewEnabled(enabled: Boolean) {
+        context.dataStore.edit { prefs ->
+            prefs[Keys.LIST_VIEW_ENABLED] = enabled
+        }
+    }
+
     suspend fun setClockFormat(clockFormat: ClockFormatOption) {
         context.dataStore.edit { prefs ->
             prefs[Keys.CLOCK_FORMAT] = clockFormat.name
@@ -369,6 +377,7 @@ class SettingsRepository(private val context: Context) {
         val APP_FONT = stringPreferencesKey("app_font")
         val UI_SCALE = floatPreferencesKey("ui_scale")
         val FONT_SCALE = floatPreferencesKey("font_scale")
+        val LIST_VIEW_ENABLED = booleanPreferencesKey("list_view_enabled")
         val CLOCK_FORMAT = stringPreferencesKey("clock_format")
         val OPENSUBTITLES_API_KEY = stringPreferencesKey("opensubtitles_api_key")
         val OPENSUBTITLES_USER_AGENT = stringPreferencesKey("opensubtitles_user_agent")

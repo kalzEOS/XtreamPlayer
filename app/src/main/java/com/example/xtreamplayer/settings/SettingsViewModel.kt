@@ -171,6 +171,12 @@ class SettingsViewModel @Inject constructor(
         }
     }
 
+    fun setListViewEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            repository.setListViewEnabled(enabled)
+        }
+    }
+
     fun toggleClockFormat() {
         val next =
             if (settings.value.clockFormat == ClockFormatOption.AM_PM) {
