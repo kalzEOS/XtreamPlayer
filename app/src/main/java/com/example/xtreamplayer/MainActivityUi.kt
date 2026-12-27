@@ -1488,7 +1488,11 @@ fun RootScreen(
                         )
                     }
                 }
-            } else {
+            } else if (
+                activePlaybackSubtitleState == null &&
+                    activeVodPlaybackStateEntry?.subtitleFileName == null
+            ) {
+                // Too short to count as watched, but a saved subtitle choice must survive it.
                 coroutineScope.launch {
                     vodPlaybackStateRepository.removeEntry(config, queueMediaIdFor(item))
                 }
