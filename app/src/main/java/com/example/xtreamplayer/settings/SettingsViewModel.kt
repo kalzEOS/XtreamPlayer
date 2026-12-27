@@ -70,6 +70,12 @@ class SettingsViewModel @Inject constructor(
         }
     }
 
+    fun toggleLiveRewindEnabled() {
+        viewModelScope.launch {
+            repository.setLiveRewindEnabled(!settings.value.liveRewindEnabled)
+        }
+    }
+
     fun toggleDualLiveEnabled() {
         viewModelScope.launch {
             repository.setDualLiveEnabled(!settings.value.dualLiveEnabled)

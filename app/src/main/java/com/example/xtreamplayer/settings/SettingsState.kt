@@ -80,7 +80,8 @@ data class SettingsState(
     val openSubtitlesApiKey: String = "",
     val openSubtitlesUserAgent: String = "",
     val dualLiveEnabled: Boolean = false,
-    val liveBufferMode: LiveBufferMode = LiveBufferMode.NORMAL
+    val liveBufferMode: LiveBufferMode = LiveBufferMode.NORMAL,
+    val liveRewindEnabled: Boolean = true
 )
 
 fun vodBufferLabel(seconds: Int): String = "${seconds.coerceIn(5, 300)}s"

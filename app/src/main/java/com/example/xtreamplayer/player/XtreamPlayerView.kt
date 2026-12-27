@@ -16,6 +16,7 @@ import android.util.StateSet
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ProgressBar
+import android.widget.SeekBar
 import android.widget.TextView
 import android.os.Handler
 import android.os.Looper
@@ -129,6 +130,25 @@ class XtreamPlayerView @JvmOverloads constructor(
             bindPrevNextView()
         }
     var onOpenLiveGuide: (() -> Boolean)? = null
+    /** Moves through live TV by the given milliseconds; negative rewinds. */
+    var onLiveSeek: ((Long) -> Unit)? = null
+    var onReturnToLive: (() -> Unit)? = null
+    /** Off leaves live TV controls as they were before rewind existed. */
+    var liveRewindEnabled = true
+        set(value) {
+            if (field == value) return
+            field = value
+            bindLiveRewindControls()
+        }
+    private var canRewindLive = false
+    private var liveBehindMs = 0L
+
+    fun setLiveRewind(canRewind: Boolean, behindMs: Long) {
+        if (canRewind == canRewindLive && behindMs == liveBehindMs) return
+        canRewindLive = canRewind
+        liveBehindMs = behindMs
+        bindLiveRewindControls()
+    }
     var onLiveGuideMove: ((Int) -> Boolean)? = null
     var onLiveGuideSelect: (() -> Boolean)? = null
     var onLiveGuideBack: (() -> Boolean)? = null
@@ -158,6 +178,7 @@ class XtreamPlayerView @JvmOverloads constructor(
             if (field == value) return
             field = value
             updateControlsForContentType()
+            bindLiveRewindControls()
         }
     var isDualLiveEnabled: Boolean = false
         set(value) {
@@ -372,6 +393,18 @@ class XtreamPlayerView @JvmOverloads constructor(
             }
             val controlsFullyVisible = isControllerFullyVisible
             val controlsShowing = isControllerVisibleForNavigation()
+            if (controlsShowing && isLiveContent &&
+                findFocus()?.id == R.id.exo_live_progress_line &&
+                (event.keyCode == KeyEvent.KEYCODE_DPAD_LEFT ||
+                    event.keyCode == KeyEvent.KEYCODE_DPAD_RIGHT)
+            ) {
+                if (event.repeatCount == 0) {
+                    val direction = if (event.keyCode == KeyEvent.KEYCODE_DPAD_LEFT) -1 else 1
+                    onLiveSeek?.invoke(direction * LIVE_SEEK_STEP_MS)
+                    showController()
+                }
+                return true
+            }
             if (controlsShowing &&
                 event.repeatCount == 0 &&
                 (event.keyCode == KeyEvent.KEYCODE_DPAD_UP ||
@@ -543,6 +576,13 @@ class XtreamPlayerView @JvmOverloads constructor(
                         }
                         showController()
                         return true
+                    }
+                    KeyEvent.KEYCODE_DPAD_LEFT -> {
+                        if (isLiveContent && liveRewindEnabled) {
+                            suppressHiddenSeekKeyUp = true
+                            if (event.repeatCount == 0) onLiveSeek?.invoke(-LIVE_SEEK_STEP_MS)
+                            return true
+                        }
                     }
                     KeyEvent.KEYCODE_DPAD_RIGHT -> {
                         if (isLiveContent) {
@@ -764,6 +804,56 @@ class XtreamPlayerView @JvmOverloads constructor(
         view.isFocusable = visible
     }
 
+    private fun bindLiveRewindControls() {
+        val bar = findViewById<SeekBar>(R.id.exo_live_progress_line) ?: return
+        val row = findViewById<View>(R.id.exo_live_behind_row) ?: return
+        val label = findViewById<TextView>(R.id.exo_live_behind) ?: return
+        val button = findViewById<TextView>(R.id.exo_return_to_live) ?: return
+        bar.isFocusable = isLiveContent && canRewindLive
+        // Seeking is by remote only; dragging would move the handle without seeking.
+        bar.setOnTouchListener { _, _ -> true }
+        // The handle marks the delay, so it holds still while playback runs behind live.
+        bar.progress = (bar.max - bar.max * liveBehindMs / LIVE_REWIND_RANGE_MS).toInt().coerceIn(0, bar.max)
+        val tint = ColorStateList.valueOf(if (bar.hasFocus()) focusAccentColor else Color.WHITE)
+        bar.progressTintList = tint
+        bar.thumbTintList = tint
+        bar.thumb?.mutate()?.alpha = if (liveRewindEnabled) 255 else 0
+        bar.alpha = if (liveRewindEnabled) 1f else 0.65f
+        bar.setOnFocusChangeListener { _, _ -> bindLiveRewindControls() }
+
+        val show = isLiveContent && liveBehindMs >= LIVE_BEHIND_THRESHOLD_MS
+        if (show) {
+            val seconds = liveBehindMs / 1000
+            label.text = context.getString(R.string.live_behind, seconds / 60, seconds % 60)
+        }
+        button.setOnClickListener { onReturnToLive?.invoke() }
+        if (show != row.isVisible) {
+            val hadFocus = button.hasFocus()
+            row.visibility = if (show) View.VISIBLE else View.GONE
+            if (hadFocus && !show) bar.requestFocus()
+            updateFocusOrder()
+        }
+    }
+
+    /** The bar DPAD navigation treats as the progress row. */
+    private fun progressRow(): View? =
+        findViewById(if (isLiveContent) R.id.exo_live_progress_line else Media3UiR.id.exo_progress)
+
+    /** DPAD moves for Return to Live, which sits above the right-hand controls. */
+    private fun handleReturnToLiveNavigation(keyCode: Int, focusedId: Int): Boolean {
+        val button = findViewById<View>(R.id.exo_return_to_live) ?: return false
+        if (!isLiveContent || !button.isShown) return false
+        if (focusedId == button.id) {
+            if (keyCode == KeyEvent.KEYCODE_DPAD_UP) moveFocusTo(progressRow())
+            if (keyCode == KeyEvent.KEYCODE_DPAD_DOWN) {
+                moveFocusTo(navigableControls(rightControlOrderIds()).firstOrNull())
+            }
+            return true
+        }
+        return keyCode == KeyEvent.KEYCODE_DPAD_UP &&
+            focusedId in rightControlOrderIds() && moveFocusTo(button)
+    }
+
     private fun updateFocusOrder() {
         val transportControls = navigableControls(transportControlOrderIds())
         val rightControls = navigableControls(rightControlOrderIds())
@@ -838,7 +928,7 @@ class XtreamPlayerView @JvmOverloads constructor(
     }
 
     private fun wireVerticalFocusTargets(transportControls: List<View>, rightControls: List<View>) {
-        val progress = findViewById<View>(Media3UiR.id.exo_progress) ?: return
+        val progress = progressRow() ?: return
         val back = backButtonView ?: findViewById<View>(R.id.exo_back)
         val progressVisible = isProgressNavigationEnabled(progress)
         val preferredTransport =
@@ -862,8 +952,8 @@ class XtreamPlayerView @JvmOverloads constructor(
     }
 
     private fun isProgressNavigationEnabled(progress: View?): Boolean {
-        if (isLiveContent) return false
         if (progress == null) return false
+        if (isLiveContent) return progress.isShown && progress.isFocusable
         if (progress.visibility != View.VISIBLE || !progress.isShown) return false
         // Skip the seek bar in DPAD routing when Media3 marks it disabled (e.g., failed/non-seekable playback).
         if (!progress.isEnabled) return false
@@ -1001,6 +1091,7 @@ class XtreamPlayerView @JvmOverloads constructor(
 
     private fun handleExplicitControllerNavigation(keyCode: Int): Boolean {
         val focusedId = findFocus()?.id ?: return false
+        if (handleReturnToLiveNavigation(keyCode, focusedId)) return true
         val laneOrderIds = transportControlOrderIds() + rightControlOrderIds()
         val laneOrderIndexById = laneOrderIds.withIndex().associate { (index, id) -> id to index }
         val transportControls = navigableControls(transportControlOrderIds())
@@ -1008,7 +1099,7 @@ class XtreamPlayerView @JvmOverloads constructor(
         val bottomLane = transportControls + rightControls
         val focusedLaneIndex = bottomLane.indexOfFirst { it.id == focusedId }
         val focusedLaneOrderIndex = laneOrderIndexById[focusedId]
-        val progress = findViewById<View>(Media3UiR.id.exo_progress)
+        val progress = progressRow()
         val progressVisible = isProgressNavigationEnabled(progress)
         val preferredTransport =
             transportControls.firstOrNull { it.id == Media3UiR.id.exo_play_pause }
@@ -1044,7 +1135,7 @@ class XtreamPlayerView @JvmOverloads constructor(
                 }
             }
             KeyEvent.KEYCODE_DPAD_DOWN -> {
-                if (focusedId == Media3UiR.id.exo_progress && progressVisible) {
+                if (focusedId == progress?.id && progressVisible) {
                     moveFocusTo(preferredTransport)
                 } else if (focusedId == (backButtonView?.id ?: R.id.exo_back)) {
                     if (progressVisible) {
@@ -1063,7 +1154,7 @@ class XtreamPlayerView @JvmOverloads constructor(
                     } else {
                         moveFocusTo(backButtonView ?: findViewById(R.id.exo_back))
                     }
-                } else if (focusedId == Media3UiR.id.exo_progress && progressVisible) {
+                } else if (focusedId == progress?.id && progressVisible) {
                     moveFocusTo(backButtonView ?: findViewById(R.id.exo_back))
                 } else {
                     false
@@ -1436,3 +1527,7 @@ private fun formatTimeMsAlwaysHms(ms: Long): String {
     val seconds = totalSeconds % 60
     return String.format(Locale.US, "%d:%02d:%02d", hours, minutes, seconds)
 }
+
+private const val LIVE_SEEK_STEP_MS = 10_000L
+private const val LIVE_REWIND_RANGE_MS = Media3PlaybackEngine.LIVE_REWIND_LIMIT_MS
+private const val LIVE_BEHIND_THRESHOLD_MS = Media3PlaybackEngine.LIVE_BEHIND_THRESHOLD_MS

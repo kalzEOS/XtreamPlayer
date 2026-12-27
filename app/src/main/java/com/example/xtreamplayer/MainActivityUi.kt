@@ -1488,7 +1488,11 @@ fun RootScreen(
                         )
                     }
                 }
-            } else {
+            } else if (
+                activePlaybackSubtitleState == null &&
+                    activeVodPlaybackStateEntry?.subtitleFileName == null
+            ) {
+                // Too short to count as watched, but a saved subtitle choice must survive it.
                 coroutineScope.launch {
                     vodPlaybackStateRepository.removeEntry(config, queueMediaIdFor(item))
                 }
@@ -1973,15 +1977,47 @@ fun RootScreen(
                 val shouldShowSyncUi =
                     !isPlaybackActiveLocal && (isProgressiveSyncActive || isLegacySyncActive || isWorkerSyncActive)
 
-                // Progressive sync status indicators
-                if (shouldShowSyncUi) {
-                    Box(
+                val sectionHeaderTitle =
+                    if (showLocalFilesGuest) {
+                        "PLAY LOCAL FILES"
+                    } else {
+                        when (selectedSection) {
+                            Section.ALL -> "ALL CONTENT"
+                            Section.CONTINUE_WATCHING -> "CONTINUE WATCHING"
+                            Section.FAVORITES -> "FAVORITES"
+                            Section.MOVIES -> "MOVIES CONTENT"
+                            Section.SERIES -> "SERIES CONTENT"
+                            Section.LIVE -> "LIVE CONTENT"
+                            Section.CATEGORIES -> "CATEGORIES CONTENT"
+                            Section.LOCAL_FILES -> "PLAY LOCAL FILES"
+                            Section.SETTINGS -> "SETTINGS"
+                        }
+                    }
+
+                // Keep the section heading outside the content panel beside sync status.
+                Box(
                         modifier =
                             Modifier.fillMaxWidth()
                                 .padding(horizontal = 20.dp, vertical = 8.dp)
                     ) {
+                    Text(
+                        text = if (isPlaybackActiveLocal) "" else sectionHeaderTitle,
+                        color = colors.textPrimary,
+                        fontSize = 20.sp,
+                        fontFamily = settings.appFont.fontFamily,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 1.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier
+                            .align(Alignment.CenterStart)
+                            .padding(start = if (navExpanded) NAV_WIDTH + 12.dp else 12.dp)
+                            .widthIn(max = 420.dp)
+                    )
+
+                    if (shouldShowSyncUi) {
                         Row(
-                            modifier = Modifier.align(Alignment.TopEnd),
+                            modifier = Modifier.align(Alignment.CenterEnd),
                             horizontalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
                             // Fast Search Ready indicator (only while sync is active)
@@ -2357,7 +2393,6 @@ fun RootScreen(
             if (showLocalFilesGuest) {
                 BackHandler(enabled = true) { showLocalFilesGuest = false }
                 LocalFilesScreen(
-                        title = "PLAY LOCAL FILES",
                         settings = settings,
                         files = localFiles,
                         contentItemFocusRequester = contentItemFocusRequester,
@@ -6494,7 +6529,6 @@ private fun SearchInput(
 
 @Composable
 fun SectionScreen(
-        title: String,
         section: Section,
         contentRepository: ContentRepository,
         authConfig: AuthConfig,
@@ -6712,14 +6746,19 @@ fun SectionScreen(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(
-                            text = title,
-                            color = AppTheme.colors.textPrimary,
-                            fontSize = 20.sp,
-                            fontFamily = AppTheme.fontFamily,
-                            fontWeight = FontWeight.Bold,
-                            letterSpacing = 1.sp
-                    )
+                    if (lazyItems.loadState.refresh is LoadState.Loading && lazyItems.itemCount == 0) {
+                        Text(
+                                text =
+                                        if (activeQuery.isBlank()) "Loading content..."
+                                        else "Searching...",
+                                color = AppTheme.colors.textSecondary,
+                                fontSize = 14.sp,
+                                fontFamily = AppTheme.fontFamily,
+                                letterSpacing = 0.6.sp,
+                                modifier =
+                                        Modifier.focusRequester(contentItemFocusRequester).focusable()
+                        )
+                    }
                     Spacer(modifier = Modifier.weight(1f))
                     ContentViewToggle(
                             isListView = settings.listViewEnabled,
@@ -6794,19 +6833,7 @@ fun SectionScreen(
                     )
                 }
                 Spacer(modifier = Modifier.height(8.dp))
-                if (lazyItems.loadState.refresh is LoadState.Loading && lazyItems.itemCount == 0) {
-                    Text(
-                            text =
-                                    if (activeQuery.isBlank()) "Loading content..."
-                                    else "Searching...",
-                            color = AppTheme.colors.textSecondary,
-                            fontSize = 14.sp,
-                            fontFamily = AppTheme.fontFamily,
-                            letterSpacing = 0.6.sp,
-                            modifier =
-                                    Modifier.focusRequester(contentItemFocusRequester).focusable()
-                    )
-                } else if (lazyItems.loadState.refresh is LoadState.Error) {
+                if (lazyItems.loadState.refresh is LoadState.Error) {
                     Text(
                             text =
                                     if (activeQuery.isBlank()) "Content failed to load"
@@ -6818,7 +6845,10 @@ fun SectionScreen(
                             modifier =
                                     Modifier.focusRequester(contentItemFocusRequester).focusable()
                     )
-                } else if (lazyItems.itemCount == 0) {
+                } else if (
+                        lazyItems.itemCount == 0 &&
+                                lazyItems.loadState.refresh !is LoadState.Loading
+                ) {
                     Text(
                             text =
                                     if (activeQuery.isBlank()) "No content yet"
@@ -7061,7 +7091,6 @@ fun SectionScreen(
 
 @Composable
 internal fun LocalFilesScreen(
-        title: String,
         settings: SettingsState,
         files: List<LocalFileItem>,
         contentItemFocusRequester: FocusRequester,
@@ -7144,16 +7173,6 @@ internal fun LocalFilesScreen(
                         )
                     }
                 }
-            }
-            val titleText: @Composable () -> Unit = {
-                Text(
-                        text = title,
-                        color = AppTheme.colors.textPrimary,
-                        fontSize = 20.sp,
-                        fontFamily = AppTheme.fontFamily,
-                        fontWeight = FontWeight.Bold,
-                        letterSpacing = 1.sp
-                )
             }
             val scanButton: @Composable () -> Unit = {
                 FocusableButton(
@@ -7246,10 +7265,6 @@ internal fun LocalFilesScreen(
                             verticalAlignment = Alignment.CenterVertically
                     ) {
                         backButton()
-                        if (showBackButton) {
-                            Spacer(modifier = Modifier.width(12.dp))
-                        }
-                        titleText()
                     }
                     Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -7267,7 +7282,6 @@ internal fun LocalFilesScreen(
                         horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     backButton()
-                    titleText()
                     Spacer(modifier = Modifier.weight(1f))
                     scanButton()
                     refreshButton()
@@ -7519,7 +7533,6 @@ private fun favoritesMenuThumbnail(isItems: Boolean): ThumbnailSpec {
 
 @Composable
 fun FavoritesScreen(
-        title: String,
         contentRepository: ContentRepository,
         authConfig: AuthConfig,
         settings: SettingsState,
@@ -7774,17 +7787,9 @@ fun FavoritesScreen(
         ) {
             Row(
                     modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End,
                     verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(
-                        text = title,
-                        color = AppTheme.colors.textPrimary,
-                        fontSize = 20.sp,
-                        fontFamily = AppTheme.fontFamily,
-                        fontWeight = FontWeight.Bold,
-                        letterSpacing = 1.sp
-                )
-                Spacer(modifier = Modifier.weight(1f))
                 if (activeView != FavoritesView.MENU) {
                     ContentViewToggle(
                             isListView = settings.listViewEnabled,
@@ -8764,7 +8769,6 @@ private fun ColumnScope.EmptyFavoritesState(
 
 @Composable
 fun CategorySectionScreen(
-        title: String,
         contentRepository: ContentRepository,
         authConfig: AuthConfig,
         settings: SettingsState,
@@ -9136,15 +9140,6 @@ fun CategorySectionScreen(
                 }
 
                 if (useStackedHeader) {
-                    Text(
-                            text = title,
-                            color = AppTheme.colors.textPrimary,
-                            fontSize = 20.sp,
-                            fontFamily = AppTheme.fontFamily,
-                            fontWeight = FontWeight.Bold,
-                            letterSpacing = 1.sp
-                    )
-                    Spacer(modifier = Modifier.height(8.dp))
                     if (selectedSeries == null) {
                         Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
                             Row(
@@ -9175,17 +9170,9 @@ fun CategorySectionScreen(
                 } else {
                     Row(
                             modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.End,
                             verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text(
-                                text = title,
-                                color = AppTheme.colors.textPrimary,
-                                fontSize = 20.sp,
-                                fontFamily = AppTheme.fontFamily,
-                                fontWeight = FontWeight.Bold,
-                                letterSpacing = 1.sp
-                        )
-                        Spacer(modifier = Modifier.weight(1f))
                         if (selectedSeries == null) {
                             Row(
                                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -9882,7 +9869,6 @@ private fun provisionalContinueWatchingSeriesParent(item: ContentItem): ContentI
 
 @Composable
 fun ContinueWatchingScreen(
-        title: String,
         contentRepository: ContentRepository,
         authConfig: AuthConfig,
         settings: SettingsState,
@@ -10183,17 +10169,9 @@ fun ContinueWatchingScreen(
             } else {
                 Row(
                         modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.End,
                         verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(
-                            text = title,
-                            color = AppTheme.colors.textPrimary,
-                            fontSize = 20.sp,
-                            fontFamily = AppTheme.fontFamily,
-                            fontWeight = FontWeight.Bold,
-                            letterSpacing = 1.sp,
-                            modifier = Modifier.weight(1f)
-                    )
                     if (hasItems) {
                         val clearAllDownTargetIndex =
                                 (if (settings.listViewEnabled) 0 else columns - 1)
