@@ -362,20 +362,6 @@ Row(modifier = Modifier.fillMaxSize()) {
     )
 
     Box(modifier = Modifier.fillMaxHeight().weight(1f)) {
-        val sectionTitle = remember(selectedSection) {
-                when (selectedSection) {
-                    Section.ALL -> "ALL CONTENT"
-                    Section.CONTINUE_WATCHING -> "CONTINUE WATCHING"
-                    Section.FAVORITES -> "FAVORITES"
-                    Section.MOVIES -> "MOVIES CONTENT"
-                    Section.SERIES -> "SERIES CONTENT"
-                    Section.LIVE -> "LIVE CONTENT"
-                    Section.CATEGORIES -> "CATEGORIES CONTENT"
-                    Section.LOCAL_FILES -> "PLAY LOCAL FILES"
-                    Section.SETTINGS -> "SETTINGS"
-                }
-        }
-
         val handleMoveLeft = remember {
             {
                 if (!navExpanded) {
@@ -501,6 +487,7 @@ Row(modifier = Modifier.fillMaxSize()) {
                         onToggleCheckUpdatesOnStartup = onToggleCheckUpdatesOnStartup,
                         onCheckForUpdates = { onCheckForUpdates() },
                         onToggleDualLiveEnabled = settingsViewModel::toggleDualLiveEnabled,
+                        onToggleLiveRewind = settingsViewModel::toggleLiveRewindEnabled,
                         onOpenLiveBufferDialog = { showLiveBufferDialog = true },
                         onClearCache = {
                             coroutineScope.launch {
@@ -556,7 +543,6 @@ Row(modifier = Modifier.fillMaxSize()) {
                 when (selectedSection) {
                     Section.CONTINUE_WATCHING -> {
                         ContinueWatchingScreen(
-                                title = sectionTitle,
                                 contentRepository = contentRepository,
                                 authConfig = activeConfig,
                                 settings = settings,
@@ -606,7 +592,6 @@ Row(modifier = Modifier.fillMaxSize()) {
                     }
                     Section.CATEGORIES -> {
                         CategorySectionScreen(
-                                title = sectionTitle,
                                 contentRepository = contentRepository,
                                 authConfig = activeConfig,
                                 settings = settings,
@@ -638,7 +623,6 @@ Row(modifier = Modifier.fillMaxSize()) {
                     }
                     Section.FAVORITES -> {
                         FavoritesScreen(
-                                title = sectionTitle,
                                 contentRepository = contentRepository,
                                 authConfig = activeConfig,
                                 settings = settings,
@@ -675,7 +659,6 @@ Row(modifier = Modifier.fillMaxSize()) {
                     }
                     Section.LOCAL_FILES -> {
                         LocalFilesScreen(
-                                title = sectionTitle,
                                 settings = settings,
                                 files = localFiles,
                                 contentItemFocusRequester =
@@ -772,7 +755,6 @@ Row(modifier = Modifier.fillMaxSize()) {
                     }
                     else -> {
                         SectionScreen(
-                                title = sectionTitle,
                                 section = selectedSection,
                                 contentRepository = contentRepository,
                                 authConfig = activeConfig,

@@ -56,6 +56,44 @@
             android:ellipsize="end" />
     </LinearLayout>
 
+    <LinearLayout
+        android:id="@+id/exo_live_behind_row"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="bottom|end"
+        android:layout_marginEnd="24dp"
+        android:layout_marginBottom="@dimen/exo_styled_bottom_bar_height"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:visibility="gone">
+
+        <TextView
+            android:id="@+id/exo_live_behind"
+            android:layout_width="wrap_content"
+            android:layout_height="36dp"
+            android:layout_marginEnd="8dp"
+            android:paddingStart="12dp"
+            android:paddingEnd="12dp"
+            android:background="@drawable/exo_bottom_controls_pill_background"
+            android:gravity="center"
+            android:textColor="@color/exo_white"
+            android:textSize="13sp" />
+
+        <TextView
+            android:id="@+id/exo_return_to_live"
+            android:layout_width="wrap_content"
+            android:layout_height="36dp"
+            android:paddingStart="16dp"
+            android:paddingEnd="16dp"
+            android:background="@drawable/exo_controls_button_background"
+            android:gravity="center"
+            android:text="@string/return_to_live"
+            android:textColor="@color/exo_white"
+            android:textSize="13sp"
+            android:focusable="true"
+            android:clickable="true" />
+    </LinearLayout>
+
     <RelativeLayout
         android:id="@id/exo_bottom_bar"
         android:layout_width="match_parent"
@@ -93,18 +131,26 @@
             android:layout_marginEnd="@dimen/exo_time_side_margin"
             android:minWidth="@dimen/exo_time_text_min_width" />
 
-        <View
+        <SeekBar
             android:id="@+id/exo_live_progress_line"
             android:layout_width="wrap_content"
-            android:layout_height="@dimen/exo_live_progress_line_height"
+            android:layout_height="16dp"
+            android:minHeight="3dp"
+            android:maxHeight="3dp"
+            android:paddingStart="8dp"
+            android:paddingEnd="8dp"
+            android:splitTrack="false"
+            android:thumb="@drawable/exo_live_thumb"
             android:layout_alignTop="@id/exo_time"
             android:layout_toEndOf="@id/exo_time"
             android:layout_toStartOf="@id/exo_duration"
-            android:layout_marginTop="@dimen/exo_live_progress_line_offset_top"
+            android:layout_marginTop="1dp"
             android:layout_marginStart="@dimen/exo_progress_time_gap"
             android:layout_marginEnd="@dimen/exo_progress_time_gap"
-            android:background="@color/exo_white"
-            android:alpha="0.65"
+            android:max="1000"
+            android:progress="1000"
+            android:progressBackgroundTint="#66FFFFFF"
+            android:progressTint="@color/exo_white"
             android:visibility="gone"
             android:clickable="false"
             android:focusable="false" />

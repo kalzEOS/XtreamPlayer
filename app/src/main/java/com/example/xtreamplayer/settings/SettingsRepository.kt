@@ -54,6 +54,7 @@ class SettingsRepository(private val context: Context) {
         val openSubtitlesUserAgent = prefs[Keys.OPENSUBTITLES_USER_AGENT] ?: ""
         val dualLiveEnabled = prefs[Keys.DUAL_LIVE_ENABLED] ?: false
         val liveBufferMode = parseLiveBufferMode(prefs[Keys.LIVE_BUFFER_MODE])
+        val liveRewindEnabled = prefs[Keys.LIVE_REWIND_ENABLED] ?: true
 
         cacheBootSettings(appTheme, appFont, uiScale, fontScale)
 
@@ -80,7 +81,8 @@ class SettingsRepository(private val context: Context) {
             openSubtitlesApiKey = openSubtitlesApiKey,
             openSubtitlesUserAgent = openSubtitlesUserAgent,
             dualLiveEnabled = dualLiveEnabled,
-            liveBufferMode = liveBufferMode
+            liveBufferMode = liveBufferMode,
+            liveRewindEnabled = liveRewindEnabled
         )
     }
 
@@ -132,6 +134,12 @@ class SettingsRepository(private val context: Context) {
             if (prefs[Keys.APP_FONT] == null && !bootFont.isNullOrBlank()) {
                 prefs[Keys.APP_FONT] = bootFont
             }
+        }
+    }
+
+    suspend fun setLiveRewindEnabled(enabled: Boolean) {
+        context.dataStore.edit { prefs ->
+            prefs[Keys.LIVE_REWIND_ENABLED] = enabled
         }
     }
 
@@ -383,6 +391,7 @@ class SettingsRepository(private val context: Context) {
         val OPENSUBTITLES_USER_AGENT = stringPreferencesKey("opensubtitles_user_agent")
         val DUAL_LIVE_ENABLED = booleanPreferencesKey("dual_live_enabled")
         val LIVE_BUFFER_MODE = stringPreferencesKey("live_buffer_mode")
+        val LIVE_REWIND_ENABLED = booleanPreferencesKey("live_rewind_enabled")
         const val BOOT_APP_THEME = "boot_app_theme"
         const val BOOT_APP_FONT = "boot_app_font"
         const val BOOT_UI_SCALE = "boot_ui_scale"

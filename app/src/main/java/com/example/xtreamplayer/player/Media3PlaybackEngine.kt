@@ -1,5 +1,10 @@
 package com.example.xtreamplayer.player
 
+import com.example.xtreamplayer.R
+import android.widget.Toast
+import android.os.Looper
+import android.os.Handler
+import android.os.SystemClock
 import android.content.Context
 import android.net.Uri
 import android.media.audiofx.LoudnessEnhancer
@@ -30,7 +35,7 @@ import timber.log.Timber
 @OptIn(UnstableApi::class)
 class Media3PlaybackEngine(
     context: Context,
-    httpClient: OkHttpClient
+    private val httpClient: OkHttpClient
 ) : PlaybackEngine {
     private val appContext = context.applicationContext
     private val playbackDataSourceFactory =
@@ -40,6 +45,29 @@ class Media3PlaybackEngine(
                 .setUserAgent(PLAYBACK_USER_AGENT)
         )
     private val mediaSourceFactory = DefaultMediaSourceFactory(playbackDataSourceFactory)
+    private val timeshift = LiveTimeshiftDataSourceFactory(
+        playbackDataSourceFactory,
+        httpClient,
+        java.io.File(appContext.cacheDir, "live-timeshift"),
+        PLAYBACK_USER_AGENT
+    )
+    private val mainMediaSourceFactory = DefaultMediaSourceFactory(timeshift)
+
+    /** Stream time the current timeshift reader started at. */
+    private var timeshiftAnchorMs = 0L
+    /** Normal distance between the newest data and the picture when watching live. */
+    private var timeshiftLiveLagMs = 0L
+    private var timeshifted = false
+    // Delay behind live = base delay + wall time passed - stream time played since the mark.
+    private var behindBaseMs = 0L
+    private var markClockMs = 0L
+    private var markPositionMs = 0L
+    private var settling = false
+    private var deadCandidateMediaId: String? = null
+    private var openGeneration = 0
+    private var lastJumpClockMs = 0L
+    private var nativeLiveBaselineMs: Long? = null
+    private val mainHandler = Handler(Looper.getMainLooper())
     private val renderersFactory = DefaultRenderersFactory(appContext)
         .setEnableDecoderFallback(true)
         .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON)
@@ -52,6 +80,25 @@ class Media3PlaybackEngine(
         object : Player.Listener {
             override fun onAudioSessionIdChanged(audioSessionId: Int) {
                 updateLoudnessEnhancer(audioSessionId)
+            }
+
+            override fun onPlaybackStateChanged(playbackState: Int) {
+                if (playbackState == Player.STATE_READY) deadCandidateMediaId = null
+            }
+
+            override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
+                // Only the direct attempt after a failed recording is reported here.
+                val mediaId = player.currentMediaItem?.mediaId ?: return
+                if (mediaId != deadCandidateMediaId) return
+                deadCandidateMediaId = null
+                Toast.makeText(appContext, R.string.live_channel_not_responding, Toast.LENGTH_LONG)
+                    .show()
+            }
+
+            override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+                if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_PLAYLIST_CHANGED) return
+                timeshift.restore()
+                resetTimeshiftPosition()
             }
         }
     private var lastSettings: SettingsState = SettingsState()
@@ -84,6 +131,16 @@ class Media3PlaybackEngine(
     fun setQueue(items: List<PlaybackQueueItem>, startIndex: Int, liveTargetOffsetMs: Long? = null) {
         if (items.isEmpty()) return
         currentLiveTargetOffsetMs = liveTargetOffsetMs
+        resetTimeshiftPosition()
+        // Raw transport streams are recorded locally; HLS keeps its own seekable window.
+        timeshift.register(
+            items.filter { liveRewindEnabled && it.type == com.example.xtreamplayer.content.ContentType.LIVE }
+                .map { it.uri.toString() }
+                .filterNot { it.substringBefore('?').endsWith(".m3u8", ignoreCase = true) }
+                .toSet()
+        )
+        mainHandler.removeCallbacks(stallCheck)
+        mainHandler.post(stallCheck)
         val liveConfig = buildLiveConfiguration(liveTargetOffsetMs)
         val mediaItems = items.map { item ->
             MediaItem.Builder()
@@ -159,6 +216,185 @@ class Media3PlaybackEngine(
         }
     }
 
+    val liveRewindEnabled: Boolean get() = lastSettings.liveRewindEnabled
+
+    /** How far back playback can go and how far behind live it is; null if it cannot rewind. */
+    fun liveRewindState(): LiveRewindState? {
+        if (!liveRewindEnabled) return null
+        val session = timeshiftSession()
+        if (session == null) {
+            if (!player.isCurrentMediaItemLive || !player.isCurrentMediaItemSeekable) return null
+            val offset = player.currentLiveOffset.takeIf { it != C.TIME_UNSET } ?: return null
+            // Measured once per channel: it must not move as the viewer rewinds.
+            val normal = currentLiveTargetOffsetMs
+                ?: nativeLiveBaselineMs
+                ?: offset.coerceAtMost(10_000L).also { nativeLiveBaselineMs = it }
+            val behind = (offset - normal).coerceAtLeast(0L)
+            val available = minOf(LIVE_REWIND_LIMIT_MS - behind, player.currentPosition)
+            return LiveRewindState(behind, available.coerceAtLeast(0L))
+        }
+        if (!session.buffer.hasData()) return null
+        val position = timeshiftAnchorMs + player.currentPosition
+        val behind = timeshiftBehindMs(session, position)
+        val available = minOf(LIVE_REWIND_LIMIT_MS - behind, position - session.buffer.oldestTimeMs())
+        return LiveRewindState(behind, available.coerceAtLeast(0L))
+    }
+
+    private fun timeshiftBehindMs(session: LiveTimeshiftSession, position: Long): Long {
+        val playing = player.isPlaying
+        if (settling) {
+            if (!playing && player.playWhenReady) return behindBaseMs
+            settling = false
+            markTimeshift(position)
+        }
+        if (!timeshifted && playing) {
+            timeshiftLiveLagMs = (session.buffer.latestTimeMs() - position).coerceAtLeast(0L)
+            behindBaseMs = 0L
+            markTimeshift(position)
+        }
+        if (markClockMs == 0L) return 0L
+        val behind = (behindBaseMs + SystemClock.elapsedRealtime() - markClockMs -
+            (position - markPositionMs)).coerceAtLeast(0L)
+        if (behind >= LIVE_BEHIND_THRESHOLD_MS) timeshifted = true
+        return behind
+    }
+
+    private fun markTimeshift(position: Long) {
+        markClockMs = SystemClock.elapsedRealtime()
+        markPositionMs = position
+    }
+
+    fun seekLive(deltaMs: Long): Boolean {
+        val state = liveRewindState() ?: return false
+        if (deltaMs < 0 && state.availableMs < 3_000L) return false
+        if (deltaMs > 0 && state.behindMs <= deltaMs + 1_000L) {
+            returnToLive()
+            return true
+        }
+        val step = if (deltaMs < 0) -minOf(-deltaMs, state.availableMs) else deltaMs
+        val session = timeshiftSession()
+        if (session == null) {
+            player.seekTo((player.currentPosition + step).coerceAtLeast(0L))
+        } else {
+            val position = timeshiftAnchorMs + player.currentPosition
+            // Going forward must move: never land at or before the current position.
+            val floor = if (step < 0) position - state.availableMs else position + 1L
+            val point = session.buffer.pointAt(position + step, floor, forward = step > 0)
+            behindBaseMs = (state.behindMs + position - point.timeMs).coerceIn(0L, LIVE_REWIND_LIMIT_MS)
+            timeshifted = true
+            openTimeshiftAt(session, point)
+        }
+        return true
+    }
+
+    fun returnToLive() {
+        val session = timeshiftSession()
+        if (session == null) {
+            player.seekToDefaultPosition()
+        } else {
+            timeshifted = false
+            behindBaseMs = 0L
+            // Keep at least the buffer setting's cushion so live playback does not stall.
+            val lag = maxOf(timeshiftLiveLagMs, bufferProfile.bufferForPlaybackAfterRebufferMs.toLong())
+            openTimeshiftAt(session, session.buffer.pointNearLive(lag))
+        }
+        player.play()
+    }
+
+    private fun timeshiftSession(): LiveTimeshiftSession? =
+        timeshift.sessionFor(player.currentMediaItem?.localConfiguration?.uri?.toString())
+
+    private fun openTimeshiftAt(
+        session: LiveTimeshiftSession,
+        point: TimeshiftPoint,
+        retryIfStuck: Boolean = true
+    ) {
+        val generation = ++openGeneration
+        if (retryIfStuck) {
+            mainHandler.postDelayed({ reopenIfStuck(session, point, generation) }, STUCK_REOPEN_DELAY_MS)
+        }
+        session.jumpTo(point)
+        lastJumpClockMs = SystemClock.elapsedRealtime()
+        timeshiftAnchorMs = point.timeMs
+        settling = true
+        // Rebuilding the playlist reopens the source without passing through an idle player.
+        val items = (0 until player.mediaItemCount).map(player::getMediaItemAt)
+        player.setMediaItems(items, player.currentMediaItemIndex, 0L)
+        player.prepare()
+    }
+
+    /** Safety net for a jump that never starts showing: reload it once. */
+    private fun reopenIfStuck(session: LiveTimeshiftSession, point: TimeshiftPoint, generation: Int) {
+        if (generation != openGeneration || timeshiftSession() !== session) return
+        val state = player.playbackState
+        if (!player.playWhenReady || state == Player.STATE_IDLE) return
+        if (player.currentPosition >= 500L) return
+        Timber.w(
+            "Live timeshift stuck after jump: state=%d position=%d buffered=%d",
+            state, player.currentPosition, player.bufferedPosition
+        )
+        val floor = point.timeMs - (LIVE_REWIND_LIMIT_MS - behindBaseMs).coerceAtLeast(0L)
+        val retry = session.buffer.pointAt(point.timeMs - 2_000L, floor)
+        behindBaseMs += (point.timeMs - retry.timeMs).coerceAtLeast(0L)
+        openTimeshiftAt(session, retry, retryIfStuck = false)
+    }
+
+    /** Why a rewind press did nothing, as a message for the viewer. */
+    fun liveRewindRefusal(): Int {
+        val state = liveRewindState()
+        return when {
+            state != null && state.behindMs >= LIVE_REWIND_LIMIT_MS - 3_000L -> R.string.live_rewind_maximum
+            state != null || timeshiftSession()?.unsupported == false -> R.string.live_rewind_warming_up
+            else -> R.string.live_rewind_unavailable
+        }
+    }
+
+    /** Reloads the channel once playback has drained up to a reconnect or evicted range. */
+    private fun resumeStalledTimeshift() {
+        val session = timeshiftSession() ?: return
+        if (!player.playWhenReady || player.playbackState != Player.STATE_BUFFERING) return
+        // The recorder gave up. The player does not reliably report that on a live stream.
+        if (session.unsupported) return playDirectly(session)
+        if (!session.stalled) return
+        // A jump reads up to a break before its picture starts; give it time to show.
+        if (SystemClock.elapsedRealtime() - lastJumpClockMs < JUMP_GRACE_MS) return
+        val point = session.buffer.pointFrom(session.readOffset)
+        if (!session.buffer.hasDataAt(point.offset)) return
+        val behind = liveRewindState()?.behindMs ?: 0L
+        val position = timeshiftAnchorMs + player.currentPosition
+        behindBaseMs = (behind - (point.timeMs - position)).coerceAtLeast(0L)
+        timeshifted = behindBaseMs >= LIVE_BEHIND_THRESHOLD_MS
+        Timber.i("Live timeshift resuming after a break: behind %d ms to %d ms", behind, behindBaseMs)
+        openTimeshiftAt(session, point)
+    }
+
+    private fun playDirectly(session: LiveTimeshiftSession) {
+        Timber.w("Live timeshift unavailable, playing the channel directly")
+        deadCandidateMediaId = player.currentMediaItem?.mediaId
+        timeshift.unregister(session.url)
+        resetTimeshiftPosition()
+        player.stop()
+        player.seekToDefaultPosition()
+        player.prepare()
+    }
+
+    private val stallCheck = object : Runnable {
+        override fun run() {
+            resumeStalledTimeshift()
+            if (timeshift.hasLiveQueue) mainHandler.postDelayed(this, 500L)
+        }
+    }
+
+    private fun resetTimeshiftPosition() {
+        nativeLiveBaselineMs = null
+        timeshiftAnchorMs = 0L
+        timeshiftLiveLagMs = 0L
+        timeshifted = false
+        behindBaseMs = 0L
+        markClockMs = 0L
+        settling = false
+    }
+
     private var openScreens = 0
     private var released = false
 
@@ -181,6 +417,8 @@ class Media3PlaybackEngine(
     }
 
     private fun release() {
+        mainHandler.removeCallbacksAndMessages(null)
+        timeshift.stop()
         clearSubtitleTrackSelectionListener(player)
         player.removeListener(playerListener)
         loudnessEnhancer?.release()
@@ -189,6 +427,7 @@ class Media3PlaybackEngine(
     }
 
     fun reset() {
+        timeshift.stop()
         val oldPlayer = player
         clearSubtitleTrackSelectionListener(oldPlayer)
         oldPlayer.removeListener(playerListener)
@@ -264,6 +503,10 @@ class Media3PlaybackEngine(
         private const val MAX_BOOST_DB = 12f
         private const val MAX_TRACK_CHANGES_WITHOUT_SUBTITLE_SELECTION = 6
         private const val PLAYBACK_USER_AGENT = "XtreamPlayer"
+        const val LIVE_REWIND_LIMIT_MS = 40_000L
+        const val LIVE_BEHIND_THRESHOLD_MS = 3_000L
+        private const val JUMP_GRACE_MS = 2_000L
+        private const val STUCK_REOPEN_DELAY_MS = 6_000L
     }
 
     private fun clearSubtitleTrackSelectionListener(targetPlayer: Player) {
@@ -280,7 +523,8 @@ class Media3PlaybackEngine(
     ): ExoPlayer {
         return ExoPlayer.Builder(appContext, renderersFactory)
             .setLoadControl(loadControl)
-            .setMediaSourceFactory(mediaSourceFactory)
+            // Only the main player records; a second screen streams directly.
+            .setMediaSourceFactory(if (attachEngineListener) mainMediaSourceFactory else mediaSourceFactory)
             .setSeekBackIncrementMs(SEEK_BACK_INCREMENT_MS)
             .setSeekForwardIncrementMs(SEEK_FORWARD_INCREMENT_MS)
             .build()
@@ -1031,6 +1275,8 @@ class Media3PlaybackEngine(
         return parts.joinToString(" \u2022 ")
     }
 }
+
+data class LiveRewindState(val behindMs: Long, val availableMs: Long)
 
 data class AudioTrackInfo(
     val groupIndex: Int,

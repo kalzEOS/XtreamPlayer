@@ -1,5 +1,7 @@
 package com.example.xtreamplayer
 
+import androidx.compose.ui.res.stringResource
+import com.example.xtreamplayer.player.LiveRewindState
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
@@ -681,6 +683,9 @@ internal fun PlayerOverlay(
     var nextEpisodeAdvanceTriggered by remember { mutableStateOf(false) }
     var hasStartedCurrentVodPlayback by remember { mutableStateOf(false) }
     var showVodStartupIndicator by remember { mutableStateOf(false) }
+    var liveRewind by remember { mutableStateOf<LiveRewindState?>(null) }
+    var liveRewindPresses by remember { mutableIntStateOf(0) }
+    var showLiveRewindHud by remember { mutableStateOf(false) }
     var liveNowNextEpg by remember { mutableStateOf<LiveNowNextEpg?>(null) }
     val lastGoodLiveEpgByStream = remember { mutableStateMapOf<String, LiveNowNextEpg>() }
     var liveEpgGeneration by remember { mutableIntStateOf(0) }
@@ -1423,6 +1428,22 @@ internal fun PlayerOverlay(
             showVodStartupIndicator =
                 player.playbackState == Player.STATE_IDLE || player.playbackState == Player.STATE_BUFFERING
         }
+    }
+
+    LaunchedEffect(player, currentContentType, mediaId) {
+        liveRewind = null
+        liveRewindPresses = 0
+        while (isActive && currentContentType == ContentType.LIVE) {
+            liveRewind = playbackEngine.liveRewindState()
+            delay(500L)
+        }
+    }
+
+    // The rewind indicator shows briefly after each press.
+    LaunchedEffect(liveRewindPresses) {
+        showLiveRewindHud = liveRewindPresses > 0
+        delay(3_500L)
+        showLiveRewindHud = false
     }
 
     // Detect when an episode is approaching the configured skip point.
@@ -2320,10 +2341,15 @@ internal fun PlayerOverlay(
         view.onAudioTrackClick = { showAudioTrackDialog = true }
         view.onAudioBoostClick = { showAudioBoostDialog = true }
         view.onSettingsClick = { showPlaybackSettingsDialog = true }
+        view.liveRewindEnabled = playbackEngine.liveRewindEnabled
         view.isLiveContent = isLivePlayback
         view.isDualLiveEnabled = dualLiveEnabled
         view.onDualScreenClick = if (isLivePlayback && !isPlayerModalOpen && !showLiveGuide) {
             {
+                // Rewind is off in dual screen, so leave the main tile at live.
+                if ((liveRewind?.behindMs ?: 0L) >= Media3PlaybackEngine.LIVE_BEHIND_THRESHOLD_MS) {
+                    playbackEngine.returnToLive()
+                }
                 isDualScreenActive = true
                 dualScreenLeftClosed = false
                 dualScreenFocusedTile = DualTile.LEFT
@@ -2333,6 +2359,22 @@ internal fun PlayerOverlay(
         }
         view.fastSeekEnabled = !isLivePlayback
         view.defaultControllerTimeoutMs = 3000
+        val rewind = liveRewind.takeIf { isLivePlayback && !isDualScreenActive }
+        view.setLiveRewind(rewind != null, rewind?.behindMs ?: 0L)
+        view.onLiveSeek = seek@{ deltaMs ->
+            if (!isLivePlayback || isDualScreenActive || isPlayerModalOpen || showLiveGuide) return@seek
+            if (playbackEngine.seekLive(deltaMs)) {
+                liveRewind = playbackEngine.liveRewindState()
+                liveRewindPresses++
+            } else if (deltaMs < 0) {
+                Toast.makeText(context, playbackEngine.liveRewindRefusal(), Toast.LENGTH_SHORT).show()
+            }
+        }
+        view.onReturnToLive = {
+            playbackEngine.returnToLive()
+            liveRewind = playbackEngine.liveRewindState()
+            showLiveRewindHud = false
+        }
         view.onToggleControls = {
             if (showLiveGuide || isPlayerModalOpen) {
                 false
@@ -2509,6 +2551,7 @@ internal fun PlayerOverlay(
             controlsVisible = controlsVisible,
             currentContentType = currentContentType,
             showVodStartupIndicator = showVodStartupIndicator,
+            liveRewindHudMs = liveRewind?.behindMs?.takeIf { showLiveRewindHud && !controlsVisible },
             showNerdStats = showNerdStats,
             nerdStats = nerdStats,
             showSubtitleTimingDialog = showSubtitleTimingDialog,
@@ -2741,6 +2784,7 @@ private fun BoxScope.PlayerBoxOverlays(
     controlsVisible: Boolean,
     currentContentType: ContentType?,
     showVodStartupIndicator: Boolean,
+    liveRewindHudMs: Long?,
     showNerdStats: Boolean,
     nerdStats: PlayerNerdStats?,
     showSubtitleTimingDialog: Boolean,
@@ -2843,6 +2887,22 @@ private fun BoxScope.PlayerBoxOverlays(
                 )
             }
         }
+    }
+
+    if (liveRewindHudMs != null) {
+        val seconds = liveRewindHudMs / 1_000L
+        Text(
+            text = stringResource(R.string.live_behind, seconds / 60, seconds % 60),
+            color = Color.White,
+            fontSize = 16.sp,
+            fontFamily = AppTheme.fontFamily,
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .padding(24.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .background(Color.Black.copy(alpha = 0.76f))
+                .padding(horizontal = 14.dp, vertical = 10.dp)
+        )
     }
 
     if (showNerdStats) {

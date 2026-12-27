@@ -84,6 +84,7 @@ fun SettingsScreen(
     onClearCache: () -> Unit,
     onSignOut: () -> Unit,
     onToggleDualLiveEnabled: () -> Unit,
+    onToggleLiveRewind: () -> Unit,
     onOpenLiveBufferDialog: () -> Unit
 ) {
     val shape = RoundedCornerShape(18.dp)
@@ -122,7 +123,8 @@ fun SettingsScreen(
             if (settings.dualLiveEnabled) "On - uses 2 streams" else "Off - hidden",
             onToggleDualLiveEnabled
         ),
-        SettingsAction("Live buffer", settings.liveBufferMode.label, onOpenLiveBufferDialog)
+        SettingsAction("Live buffer", settings.liveBufferMode.label, onOpenLiveBufferDialog),
+        SettingsAction("Live rewind", flagLabel(settings.liveRewindEnabled), onToggleLiveRewind)
     )
     val aboutActions = listOf(
         SettingsAction(
@@ -160,15 +162,6 @@ fun SettingsScreen(
                 .border(1.dp, colors.border, shape)
                 .padding(20.dp)
         ) {
-            Text(
-                text = "SETTINGS",
-                color = colors.textPrimary,
-                fontSize = 20.sp,
-                fontFamily = settings.appFont.fontFamily,
-                fontWeight = FontWeight.Bold,
-                letterSpacing = 1.sp
-            )
-            Spacer(modifier = Modifier.height(8.dp))
             SettingsInfoRow(label = "Active list", value = activeListName, fontFamily = settings.appFont.fontFamily)
             Spacer(modifier = Modifier.height(12.dp))
             Column(
