@@ -34,6 +34,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        playbackEngine.attach()
         setContent {
             RootScreen(
                     playbackSettingsController = playbackSettingsController,
@@ -49,9 +50,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
-        if (isFinishing) {
-            playbackEngine.release()
-        }
+        playbackEngine.detach(closing = isFinishing)
         super.onDestroy()
     }
 }
