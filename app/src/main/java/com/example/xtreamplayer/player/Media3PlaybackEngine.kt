@@ -159,7 +159,28 @@ class Media3PlaybackEngine(
         }
     }
 
-    fun release() {
+    private var openScreens = 0
+    private var released = false
+
+    /** The engine outlives the screen that released it, so a reopened app needs a new player. */
+    fun attach() {
+        openScreens++
+        if (released) {
+            released = false
+            reset()
+        }
+    }
+
+    /** Android can destroy the old screen after the new one opened, so the last one releases. */
+    fun detach(closing: Boolean) {
+        openScreens--
+        if (closing && openScreens == 0) {
+            released = true
+            release()
+        }
+    }
+
+    private fun release() {
         clearSubtitleTrackSelectionListener(player)
         player.removeListener(playerListener)
         loudnessEnhancer?.release()
@@ -178,6 +199,9 @@ class Media3PlaybackEngine(
         currentMedia = null
         player = buildPlayer(buildLoadControl(bufferProfile, lastSettings))
         updateLoudnessEnhancer(player.audioSessionId)
+        // A new player has none of the settings the old one was given.
+        appliedFrameRateStrategy = C.VIDEO_CHANGE_FRAME_RATE_STRATEGY_OFF
+        hasAppliedSettings = false
         applySettings(lastSettings)
         setAudioBoostDb(boostDb)
     }
