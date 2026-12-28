@@ -6,6 +6,7 @@ import android.os.Looper
 import android.os.Handler
 import android.os.SystemClock
 import android.content.Context
+import android.app.ActivityManager
 import android.net.Uri
 import android.media.audiofx.LoudnessEnhancer
 import androidx.annotation.OptIn
@@ -58,6 +59,12 @@ class Media3PlaybackEngine(
     /** Normal distance between the newest data and the picture when watching live. */
     private var timeshiftLiveLagMs = 0L
     private var timeshifted = false
+    /** The viewer rewound or paused; until then a live channel is kept at live. */
+    private var holdingDelay = false
+    private var liveMediaIds: Set<String> = emptySet()
+    private val freezeGuard = LiveFreezeGuard()
+    /** Dual screen retries its tiles itself, so the freeze guard stays out of it. */
+    var dualScreen = false
     // Delay behind live = base delay + wall time passed - stream time played since the mark.
     private var behindBaseMs = 0L
     private var markClockMs = 0L
@@ -86,13 +93,32 @@ class Media3PlaybackEngine(
                 if (playbackState == Player.STATE_READY) deadCandidateMediaId = null
             }
 
+            override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+                if (!playWhenReady && timeshiftSession() != null) holdingDelay = true
+            }
+
             override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
+                Timber.w("Player error: %s", error.errorCodeName)
                 // Only the direct attempt after a failed recording is reported here.
                 val mediaId = player.currentMediaItem?.mediaId ?: return
                 if (mediaId != deadCandidateMediaId) return
                 deadCandidateMediaId = null
                 Toast.makeText(appContext, R.string.live_channel_not_responding, Toast.LENGTH_LONG)
                     .show()
+            }
+
+            override fun onPositionDiscontinuity(
+                oldPosition: Player.PositionInfo,
+                newPosition: Player.PositionInfo,
+                reason: Int
+            ) {
+                // Live repeats its item, so a source that only has a short clip loops it forever
+                // with the picture moving. A long run that ends is left to repeat as before.
+                if (reason != Player.DISCONTINUITY_REASON_AUTO_TRANSITION) return
+                if (oldPosition.mediaItemIndex != newPosition.mediaItemIndex) return
+                if (dualScreen || newPosition.mediaItem?.mediaId !in liveMediaIds) return
+                if (oldPosition.positionMs >= SHORT_LOOP_MS) return
+                mainHandler.post(::restartLoopingChannel)
             }
 
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
@@ -132,6 +158,10 @@ class Media3PlaybackEngine(
         if (items.isEmpty()) return
         currentLiveTargetOffsetMs = liveTargetOffsetMs
         resetTimeshiftPosition()
+        liveMediaIds = items
+            .filter { it.type == com.example.xtreamplayer.content.ContentType.LIVE }
+            .map { it.mediaId }
+            .toSet()
         // Raw transport streams are recorded locally; HLS keeps its own seekable window.
         timeshift.register(
             items.filter { liveRewindEnabled && it.type == com.example.xtreamplayer.content.ContentType.LIVE }
@@ -235,7 +265,8 @@ class Media3PlaybackEngine(
         }
         if (!session.buffer.hasData()) return null
         val position = timeshiftAnchorMs + player.currentPosition
-        val behind = timeshiftBehindMs(session, position)
+        val measured = timeshiftBehindMs(session, position)
+        val behind = if (holdingDelay) measured else 0L
         val available = minOf(LIVE_REWIND_LIMIT_MS - behind, position - session.buffer.oldestTimeMs())
         return LiveRewindState(behind, available.coerceAtLeast(0L))
     }
@@ -282,6 +313,7 @@ class Media3PlaybackEngine(
             val point = session.buffer.pointAt(position + step, floor, forward = step > 0)
             behindBaseMs = (state.behindMs + position - point.timeMs).coerceIn(0L, LIVE_REWIND_LIMIT_MS)
             timeshifted = true
+            holdingDelay = true
             openTimeshiftAt(session, point)
         }
         return true
@@ -293,6 +325,7 @@ class Media3PlaybackEngine(
             player.seekToDefaultPosition()
         } else {
             timeshifted = false
+            holdingDelay = false
             behindBaseMs = 0L
             // Keep at least the buffer setting's cushion so live playback does not stall.
             val lag = maxOf(timeshiftLiveLagMs, bufferProfile.bufferForPlaybackAfterRebufferMs.toLong())
@@ -360,6 +393,7 @@ class Media3PlaybackEngine(
         if (SystemClock.elapsedRealtime() - lastJumpClockMs < JUMP_GRACE_MS) return
         val point = session.buffer.pointFrom(session.readOffset)
         if (!session.buffer.hasDataAt(point.offset)) return
+        if (!holdingDelay) return catchUpToLive("after a reconnect")
         val behind = liveRewindState()?.behindMs ?: 0L
         val position = timeshiftAnchorMs + player.currentPosition
         behindBaseMs = (behind - (point.timeMs - position)).coerceAtLeast(0L)
@@ -378,10 +412,119 @@ class Media3PlaybackEngine(
         player.prepare()
     }
 
+    /** Freezes add delay. Returns to live, or back inside the limit when a delay was chosen. */
+    private fun limitLiveDelay() {
+        val session = timeshiftSession() ?: return
+        if (!session.buffer.hasData()) return
+        // Measured during a freeze too, but only acted on once the picture moves again.
+        val behind = timeshiftBehindMs(session, timeshiftAnchorMs + player.currentPosition)
+        if (!player.isPlaying || settling) return
+        if (SystemClock.elapsedRealtime() - lastJumpClockMs < JUMP_GRACE_MS) return
+        if (!holdingDelay) {
+            if (behind >= CATCH_UP_AFTER_MS) catchUpToLive("after $behind ms behind")
+        } else if (behind > LIVE_REWIND_LIMIT_MS + CATCH_UP_AFTER_MS) {
+            Timber.i("Live delay over the limit: %d ms", behind)
+            seekLive(behind - LIVE_REWIND_LIMIT_MS)
+            showMessage(R.string.live_delay_limit)
+        }
+    }
+
+    private fun catchUpToLive(reason: String) {
+        Timber.i("Live catching up %s", reason)
+        returnToLive()
+        showMessage(R.string.live_caught_up)
+    }
+
+    private fun checkForFreeze() {
+        val mediaId = player.currentMediaItem?.mediaId?.takeIf { it in liveMediaIds }
+        val state = player.playbackState
+        // An idle player without an error was stopped on purpose. A live stream never ends on
+        // purpose.
+        val shouldPlay = mediaId != null && player.playWhenReady && !dualScreen &&
+            (state != Player.STATE_IDLE || player.playerError != null) &&
+            player.playbackSuppressionReason == Player.PLAYBACK_SUPPRESSION_REASON_NONE
+        val now = SystemClock.elapsedRealtime()
+        when (freezeGuard.tick(shouldPlay, mediaId, pictureProgress(), now)) {
+            LiveFreezeGuard.Action.NONE -> Unit
+            LiveFreezeGuard.Action.RECONNECT -> {
+                Timber.w("Live picture frozen (state=%d), reconnecting", state)
+                reconnectLive()
+                showMessage(R.string.live_reconnecting)
+            }
+            LiveFreezeGuard.Action.GIVE_UP -> {
+                Timber.w("Live picture still frozen (state=%d), giving up", state)
+                showMessage(R.string.live_keeps_freezing)
+            }
+        }
+    }
+
+    /**
+     * Video frames drawn, because the position keeps advancing with the sound when only the
+     * picture is stuck. Audio channels, and video nobody can see, go by position.
+     */
+    private fun pictureProgress(): Long {
+        val process = ActivityManager.RunningAppProcessInfo()
+        ActivityManager.getMyMemoryState(process)
+        val onScreen =
+            process.importance <= ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND
+        val frames = player.videoDecoderCounters?.takeIf { onScreen && player.videoFormat != null }
+            ?: return player.currentPosition
+        frames.ensureUpdated()
+        return frames.renderedOutputBufferCount.toLong()
+    }
+
+    /** Claims one of the shared reconnects for a player error; false once they are used up. */
+    fun claimLiveRetry(): Boolean =
+        when (freezeGuard.retry(player.currentMediaItem?.mediaId)) {
+            LiveFreezeGuard.Action.RECONNECT -> true
+            LiveFreezeGuard.Action.GIVE_UP -> {
+                showMessage(R.string.live_keeps_freezing)
+                false
+            }
+            LiveFreezeGuard.Action.NONE -> false
+        }
+
+    private fun restartLoopingChannel() {
+        val action = freezeGuard.retry(player.currentMediaItem?.mediaId)
+        Timber.w("Live stream is looping: %s", action)
+        if (action == LiveFreezeGuard.Action.RECONNECT) {
+            reconnectLive()
+            showMessage(R.string.live_reconnecting)
+        } else {
+            player.stop()
+            showMessage(R.string.live_keeps_freezing)
+        }
+    }
+
+    /** Swaps the playing item for another source and keeps the rest of the channel list. */
+    fun replaceCurrentItem(item: MediaItem) {
+        val items = MutableList(player.mediaItemCount, player::getMediaItemAt)
+        val index = player.currentMediaItemIndex
+        if (index !in items.indices) return
+        items[index] = item
+        player.setMediaItems(items, index, C.TIME_UNSET)
+    }
+
+    /** What leaving the channel and opening it again does: a new connection, at live. */
+    private fun reconnectLive() {
+        player.stop()
+        timeshift.stop()
+        timeshift.restore()
+        resetTimeshiftPosition()
+        player.seekToDefaultPosition()
+        player.prepare()
+    }
+
+    private fun showMessage(message: Int) {
+        Toast.makeText(appContext, message, Toast.LENGTH_LONG).show()
+    }
+
     private val stallCheck = object : Runnable {
         override fun run() {
             resumeStalledTimeshift()
-            if (timeshift.hasLiveQueue) mainHandler.postDelayed(this, 500L)
+            limitLiveDelay()
+            checkForFreeze()
+            if (liveMediaIds.isNotEmpty()) mainHandler.postDelayed(this, 500L)
         }
     }
 
@@ -390,6 +533,7 @@ class Media3PlaybackEngine(
         timeshiftAnchorMs = 0L
         timeshiftLiveLagMs = 0L
         timeshifted = false
+        holdingDelay = false
         behindBaseMs = 0L
         markClockMs = 0L
         settling = false
@@ -506,6 +650,8 @@ class Media3PlaybackEngine(
         const val LIVE_REWIND_LIMIT_MS = 40_000L
         const val LIVE_BEHIND_THRESHOLD_MS = 3_000L
         private const val JUMP_GRACE_MS = 2_000L
+        private const val CATCH_UP_AFTER_MS = 5_000L
+        private const val SHORT_LOOP_MS = 30_000L
         private const val STUCK_REOPEN_DELAY_MS = 6_000L
     }
 

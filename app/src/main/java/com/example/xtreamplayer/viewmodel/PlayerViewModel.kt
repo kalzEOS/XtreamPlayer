@@ -23,7 +23,6 @@ class PlayerViewModel @Inject constructor() : ViewModel() {
 
     val playbackFallbackAttempts = mutableStateOf<Map<String, Int>>(emptyMap())
     val playbackPrimaryRetries = mutableStateOf<Map<String, Int>>(emptyMap())
-    val liveReconnectAttempts = mutableIntStateOf(0)
     val liveReconnectJob = mutableStateOf<Job?>(null)
 
     val pendingResume = mutableStateOf<PendingResume?>(null)

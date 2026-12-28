@@ -1936,12 +1936,14 @@ internal fun PlayerOverlay(
     }
 
     DisposableEffect(isDualScreenActive, currentContentType) {
+        playbackEngine.dualScreen = isDualScreenActive
         if (isDualScreenActive || currentContentType == ContentType.LIVE) {
             player.repeatMode = Player.REPEAT_MODE_ONE
         } else {
             player.repeatMode = Player.REPEAT_MODE_OFF
         }
         onDispose {
+            playbackEngine.dualScreen = false
             player.repeatMode = Player.REPEAT_MODE_OFF
         }
     }

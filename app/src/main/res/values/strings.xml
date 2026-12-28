@@ -5,5 +5,9 @@
     <string name="live_channel_not_responding">This channel isn\'t responding. Try another one.</string>
     <string name="live_rewind_warming_up">Rewind isn\'t ready yet. Try again in a few seconds.</string>
     <string name="live_rewind_maximum">Maximum rewind is 40 seconds.</string>
+    <string name="live_reconnecting">The picture froze. Reconnecting to the channel…</string>
+    <string name="live_keeps_freezing">This channel keeps freezing. The problem is likely at the source; try another version of it.</string>
+    <string name="live_caught_up">Caught up to live after a freeze.</string>
+    <string name="live_delay_limit">The delay reached its limit. Now 40 seconds behind live.</string>
     <string name="live_rewind_unavailable">Rewind is unavailable for this stream.</string>
 </resources>
