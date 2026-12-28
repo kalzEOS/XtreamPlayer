@@ -1557,11 +1557,15 @@ fun RootScreen(
                         }
                         savePlaybackProgress()
                         player.playWhenReady = false
+                    } else if (item?.contentType == ContentType.LIVE) {
+                        liveReconnectJob?.cancel()
+                        playbackEngine.suspendLive()
                     } else if (latestPlaybackQueue != null) {
                         savePlaybackProgress()
                     }
                 }
                 Lifecycle.Event.ON_START -> {
+                    playbackEngine.resumeLive()
                     syncPlaybackStateFromPlayer(player?.currentMediaItem)
                     val item = resolveActivePlaybackItem(player)
                     val resume = pendingResume
