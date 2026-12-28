@@ -2193,6 +2193,7 @@ internal fun PlayerOverlay(
         view.onAudioTrackClick = { showAudioTrackDialog = true }
         view.onAudioBoostClick = { showAudioBoostDialog = true }
         view.onSettingsClick = { showPlaybackSettingsDialog = true }
+        playbackEngine.holdPicture = view::setKeepContentOnPlayerReset
         view.liveRewindEnabled = playbackEngine.liveRewindEnabled
         view.isLiveContent = isLivePlayback
         view.isDualLiveEnabled = dualLiveEnabled
@@ -2317,6 +2318,8 @@ internal fun PlayerOverlay(
     Box(modifier = Modifier.fillMaxSize().background(Color.Black)) {
         AndroidView(
                 modifier = Modifier.fillMaxSize(),
+                // The engine outlives the screen, so let go of the view with it.
+                onRelease = { playbackEngine.holdPicture = {} },
                 factory = { context ->
                     XtreamPlayerView(context).apply {
                         this.player = player

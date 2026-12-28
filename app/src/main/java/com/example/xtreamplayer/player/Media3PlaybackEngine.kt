@@ -63,6 +63,11 @@ class Media3PlaybackEngine(
     private var holdingDelay = false
     private var liveMediaIds: Set<String> = emptySet()
     private val freezeGuard = LiveFreezeGuard()
+    /**
+     * Set by the player view. True keeps the last frame up while the same channel reloads;
+     * false lets a new channel start from black.
+     */
+    var holdPicture: (Boolean) -> Unit = {}
     /** Dual screen retries its tiles itself, so the freeze guard stays out of it. */
     var dualScreen = false
     // Delay behind live = base delay + wall time passed - stream time played since the mark.
@@ -123,6 +128,7 @@ class Media3PlaybackEngine(
 
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
                 if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_PLAYLIST_CHANGED) return
+                holdPicture(false)
                 timeshift.restore()
                 resetTimeshiftPosition()
             }
@@ -157,6 +163,7 @@ class Media3PlaybackEngine(
     fun setQueue(items: List<PlaybackQueueItem>, startIndex: Int, liveTargetOffsetMs: Long? = null) {
         if (items.isEmpty()) return
         currentLiveTargetOffsetMs = liveTargetOffsetMs
+        holdPicture(false)
         resetTimeshiftPosition()
         liveMediaIds = items
             .filter { it.type == com.example.xtreamplayer.content.ContentType.LIVE }
@@ -350,6 +357,7 @@ class Media3PlaybackEngine(
         lastJumpClockMs = SystemClock.elapsedRealtime()
         timeshiftAnchorMs = point.timeMs
         settling = true
+        holdPicture(true)
         // Rebuilding the playlist reopens the source without passing through an idle player.
         val items = (0 until player.mediaItemCount).map(player::getMediaItemAt)
         player.setMediaItems(items, player.currentMediaItemIndex, 0L)
@@ -527,6 +535,7 @@ class Media3PlaybackEngine(
 
     /** What leaving the channel and opening it again does: a new connection, at live. */
     private fun reconnectLive() {
+        holdPicture(true)
         player.stop()
         timeshift.stop()
         timeshift.restore()
