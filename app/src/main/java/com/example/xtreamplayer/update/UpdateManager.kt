@@ -26,7 +26,9 @@ data class UpdateRelease(
     val tagName: String,
     val versionName: String,
     val versionParts: List<Int>,
-    val apkUrl: String
+    val apkUrl: String,
+    /** The GitHub release description, in Markdown. */
+    val notes: String
 )
 
 suspend fun fetchLatestRelease(client: OkHttpClient): UpdateRelease? {
@@ -64,7 +66,8 @@ suspend fun fetchLatestRelease(client: OkHttpClient): UpdateRelease? {
                 tagName = tagName.ifBlank { name },
                 versionName = versionName,
                 versionParts = versionParts,
-                apkUrl = resolvedApkUrl
+                apkUrl = resolvedApkUrl,
+                notes = if (json.isNull("body")) "" else json.optString("body")
             )
         }
     }
