@@ -1,5 +1,11 @@
 package com.example.xtreamplayer
 
+import com.example.xtreamplayer.player.selectedTextLabels
+import com.example.xtreamplayer.player.hasSubtitleFile
+import androidx.media3.common.text.Cue
+import com.example.xtreamplayer.player.parseSubtitleFile
+import com.example.xtreamplayer.player.Timed
+import com.example.xtreamplayer.player.ShiftedSubtitles
 import androidx.compose.ui.res.stringResource
 import com.example.xtreamplayer.player.LiveRewindState
 import android.app.Activity
@@ -100,14 +106,16 @@ import com.example.xtreamplayer.content.LiveProgramInfo
 import com.example.xtreamplayer.content.SearchNormalizer
 import com.example.xtreamplayer.content.SubtitleRepository
 import com.example.xtreamplayer.player.Media3PlaybackEngine
+import com.example.xtreamplayer.player.SubtitleMemory
 import com.example.xtreamplayer.player.XtreamPlayerView
+import com.example.xtreamplayer.player.builtInTrackAt
 import com.example.xtreamplayer.ui.AudioBoostDialog
 import com.example.xtreamplayer.ui.AudioTrackDialog
 import com.example.xtreamplayer.ui.NextEpisodeOverlay
 import com.example.xtreamplayer.ui.PlaybackSettingsDialog
 import com.example.xtreamplayer.ui.PlaybackSpeedDialog
 import com.example.xtreamplayer.ui.SubtitleDialogState
-import com.example.xtreamplayer.ui.SubtitleOffsetDialog
+import com.example.xtreamplayer.ui.SubtitleTimingDialog
 import com.example.xtreamplayer.ui.SubtitleOptionsDialog
 import com.example.xtreamplayer.ui.SubtitleSearchDialog
 import com.example.xtreamplayer.ui.SubtitleTrackDialog
@@ -116,7 +124,6 @@ import com.example.xtreamplayer.ui.theme.AppTheme
 import com.example.xtreamplayer.settings.SubtitleAppearanceSettings
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -136,7 +143,6 @@ private const val LIVE_GUIDE_CATEGORY_BADGE_SIZE_DP = 42
 private const val LIVE_GUIDE_MIN_ROWS_VISIBLE = 6
 private const val LIVE_GUIDE_MAX_ROWS_VISIBLE = 10
 private const val NERD_STATS_REFRESH_INTERVAL_MS = 500L
-private const val SUBTITLE_OFFSET_PREVIEW_DEBOUNCE_MS = 700L
 private const val NEXT_EPISODE_COUNTDOWN_SECONDS = 15
 private const val DUAL_MAX_RECONNECT_ATTEMPTS = 10
 
@@ -156,9 +162,6 @@ private val TRAILING_YEAR_REGEX = Regex("\\s+\\d{4}\\s*$")
 private val TRAILING_SEASON_EPISODE_REGEX = Regex("\\s+S\\d+\\s*E\\d+.*$", RegexOption.IGNORE_CASE)
 private val MULTI_SPACE_REGEX = Regex("\\s+")
 private val LIVE_GUIDE_NON_ALNUM_REGEX = Regex("[^a-z0-9]+")
-private val SRT_TIME_PATTERN = Regex("""(\d{2}):(\d{2}):(\d{2}),(\d{3})""")
-private val VTT_TIME_PATTERN = Regex("""(?:(\d{2}):)?(\d{2}):(\d{2})[.](\d{3})""")
-private val ASS_TIME_PATTERN = Regex("""(\d+):(\d{2}):(\d{2})[.](\d{2})""")
 private val LIVE_PROGRAM_TIME_FORMATTER = ThreadLocal.withInitial {
     SimpleDateFormat("HH:mm", Locale.getDefault())
 }
@@ -317,166 +320,8 @@ private fun subtitleMimeType(fileName: String?): String {
     }
 }
 
-private enum class SubtitleFormat {
-    SRT,
-    VTT,
-    ASS,
-    SSA,
-    UNKNOWN
-}
-
-private fun subtitleFormat(fileName: String?): SubtitleFormat {
-    return when (fileName?.substringAfterLast('.', "")?.lowercase()) {
-        "srt" -> SubtitleFormat.SRT
-        "vtt" -> SubtitleFormat.VTT
-        "ass" -> SubtitleFormat.ASS
-        "ssa" -> SubtitleFormat.SSA
-        else -> SubtitleFormat.UNKNOWN
-    }
-}
-
-private fun isOffsetSupported(fileName: String?): Boolean {
-    return subtitleFormat(fileName) != SubtitleFormat.UNKNOWN
-}
-
-private data class DecodedSubtitle(val text: String, val charset: java.nio.charset.Charset)
-
-private fun decodeSubtitle(content: ByteArray): DecodedSubtitle {
-    val utf8 = content.toString(Charsets.UTF_8)
-    return if (utf8.contains('\uFFFD')) {
-        DecodedSubtitle(content.toString(Charsets.ISO_8859_1), Charsets.ISO_8859_1)
-    } else {
-        DecodedSubtitle(utf8, Charsets.UTF_8)
-    }
-}
-
-private fun applySubtitleOffset(
-    content: ByteArray,
-    offsetMs: Long,
-    format: SubtitleFormat
-): ByteArray {
-    if (offsetMs == 0L || format == SubtitleFormat.UNKNOWN) return content
-    val decoded = decodeSubtitle(content)
-    val adjustedText = when (format) {
-        SubtitleFormat.SRT -> applySrtOffset(decoded.text, offsetMs)
-        SubtitleFormat.VTT -> applyVttOffset(decoded.text, offsetMs)
-        SubtitleFormat.ASS, SubtitleFormat.SSA -> applyAssOffset(decoded.text, offsetMs)
-        SubtitleFormat.UNKNOWN -> decoded.text
-    }
-    return adjustedText.toByteArray(decoded.charset)
-}
-
-// Apply timing offset to SRT subtitle content
-private fun applySrtOffset(text: String, offsetMs: Long): String {
-    if (offsetMs == 0L) return text
-
-    return SRT_TIME_PATTERN.replace(text) { match ->
-        val hours = match.groupValues[1].toInt()
-        val minutes = match.groupValues[2].toInt()
-        val seconds = match.groupValues[3].toInt()
-        val millis = match.groupValues[4].toInt()
-
-        val totalMs = (hours * 3600000L) + (minutes * 60000L) + (seconds * 1000L) + millis + offsetMs
-        val adjustedMs = maxOf(0L, totalMs)  // Don't go negative
-
-        val newHours = (adjustedMs / 3600000).toInt()
-        val newMinutes = ((adjustedMs % 3600000) / 60000).toInt()
-        val newSeconds = ((adjustedMs % 60000) / 1000).toInt()
-        val newMillis = (adjustedMs % 1000).toInt()
-
-        formatSrtTimestamp(newHours, newMinutes, newSeconds, newMillis)
-    }
-}
-
-private fun applyVttOffset(text: String, offsetMs: Long): String {
-    return VTT_TIME_PATTERN.replace(text) { match ->
-        val hasHours = match.groupValues[1].isNotEmpty()
-        val hours = match.groupValues[1].toIntOrNull() ?: 0
-        val minutes = match.groupValues[2].toInt()
-        val seconds = match.groupValues[3].toInt()
-        val millis = match.groupValues[4].toInt()
-        val totalMs = (hours * 3600000L) + (minutes * 60000L) + (seconds * 1000L) + millis + offsetMs
-        val adjustedMs = maxOf(0L, totalMs)
-        val newHours = (adjustedMs / 3600000).toInt()
-        val newMinutes = ((adjustedMs % 3600000) / 60000).toInt()
-        val newSeconds = ((adjustedMs % 60000) / 1000).toInt()
-        val newMillis = (adjustedMs % 1000).toInt()
-        if (hasHours || newHours > 0) {
-            formatVttTimestamp(newHours, newMinutes, newSeconds, newMillis)
-        } else {
-            val totalMinutes = (adjustedMs / 60000).toInt()
-            formatVttTimestampNoHours(totalMinutes, newSeconds, newMillis)
-        }
-    }
-}
-
-private fun applyAssOffset(text: String, offsetMs: Long): String {
-    return ASS_TIME_PATTERN.replace(text) { match ->
-        val hours = match.groupValues[1].toInt()
-        val minutes = match.groupValues[2].toInt()
-        val seconds = match.groupValues[3].toInt()
-        val centis = match.groupValues[4].toInt()
-        val totalMs = (hours * 3600000L) + (minutes * 60000L) + (seconds * 1000L) + (centis * 10L) + offsetMs
-        val adjustedMs = maxOf(0L, totalMs)
-        val newHours = (adjustedMs / 3600000).toInt()
-        val newMinutes = ((adjustedMs % 3600000) / 60000).toInt()
-        val newSeconds = ((adjustedMs % 60000) / 1000).toInt()
-        val newCentis = ((adjustedMs % 1000) / 10).toInt()
-        formatAssTimestamp(newHours, newMinutes, newSeconds, newCentis)
-    }
-}
-
-private fun StringBuilder.appendPadded(value: Int, width: Int) {
-    val text = value.toString()
-    repeat((width - text.length).coerceAtLeast(0)) { append('0') }
-    append(text)
-}
-
-private fun formatSrtTimestamp(hours: Int, minutes: Int, seconds: Int, millis: Int): String {
-    return buildString(12) {
-        appendPadded(hours, 2)
-        append(':')
-        appendPadded(minutes, 2)
-        append(':')
-        appendPadded(seconds, 2)
-        append(',')
-        appendPadded(millis, 3)
-    }
-}
-
-private fun formatVttTimestamp(hours: Int, minutes: Int, seconds: Int, millis: Int): String {
-    return buildString(12) {
-        appendPadded(hours, 2)
-        append(':')
-        appendPadded(minutes, 2)
-        append(':')
-        appendPadded(seconds, 2)
-        append('.')
-        appendPadded(millis, 3)
-    }
-}
-
-private fun formatVttTimestampNoHours(totalMinutes: Int, seconds: Int, millis: Int): String {
-    return buildString(9) {
-        appendPadded(totalMinutes, 2)
-        append(':')
-        appendPadded(seconds, 2)
-        append('.')
-        appendPadded(millis, 3)
-    }
-}
-
-private fun formatAssTimestamp(hours: Int, minutes: Int, seconds: Int, centis: Int): String {
-    return buildString(11) {
-        append(hours)
-        append(':')
-        appendPadded(minutes, 2)
-        append(':')
-        appendPadded(seconds, 2)
-        append('.')
-        appendPadded(centis, 2)
-    }
-}
+private fun isOffsetSupported(fileName: String?): Boolean =
+    fileName?.substringAfterLast('.', "")?.lowercase() in setOf("srt", "vtt", "ass", "ssa")
 
 internal enum class LocalMediaType {
     VIDEO,
@@ -582,6 +427,8 @@ internal fun PlayerOverlay(
         playbackEngine: Media3PlaybackEngine,
         subtitleRepository: SubtitleRepository,
         subtitleAppearanceSettings: SubtitleAppearanceSettings,
+        subtitlesEnabledByDefault: Boolean,
+        subtitleOffKey: String,
         openSubtitlesApiKey: String,
         openSubtitlesUserAgent: String,
         mediaId: String,
@@ -629,15 +476,39 @@ internal fun PlayerOverlay(
         mutableStateOf(isTextTrackEnabled(player.trackSelectionParameters))
     }
     var hasEmbeddedSubtitles by remember { mutableStateOf(false) }
-    var activeSubtitle by remember { mutableStateOf<ActiveSubtitle?>(null, policy = neverEqualPolicy()) }
+    val subtitleMemory = remember { SubtitleMemory(context) }
+    // The player keeps the last on/off choice, so set it again for each movie or episode.
+    LaunchedEffect(subtitleOffKey) {
+        if (subtitleOffKey.isNotBlank()) {
+            playbackEngine.setSubtitlesEnabled(
+                subtitleMemory.isShown(subtitleOffKey, subtitlesEnabledByDefault)
+            )
+        }
+    }
+    // Starts empty for each title, so one title never sees another's file.
+    var activeSubtitle by remember(mediaId) { mutableStateOf<ActiveSubtitle?>(null, policy = neverEqualPolicy()) }
     var hasCachedSubtitle by remember { mutableStateOf(false) }
-    var lastAppliedOffsetMs by remember { mutableLongStateOf(0L) }
 
     // Subtitle timing adjustment state
     var subtitleOffsetMs by remember { mutableLongStateOf(0L) }
     var subtitleTimingSessionStartOffsetMs by remember { mutableLongStateOf(0L) }
     var showSubtitleTimingDialog by remember { mutableStateOf(false) }
-    var offsetApplyJob by remember { mutableStateOf<Job?>(null) }
+    var subtitlesShowingAtTimingStart by remember { mutableStateOf(false) }
+    // Parsed lines are kept with their file, so another file's lines are never drawn.
+    val parsedSubtitle by
+            produceState<Pair<Uri?, List<Timed<List<Cue>>>>>(null to emptyList(), activeSubtitle) {
+                val subtitle = activeSubtitle
+                val content = subtitle?.originalContent
+                value =
+                        if (content == null || !isOffsetSupported(subtitle.fileName)) {
+                            null to emptyList()
+                        } else {
+                            withContext(Dispatchers.Default) {
+                                subtitle.uri to
+                                        parseSubtitleFile(content, subtitleMimeType(subtitle.fileName))
+                            }
+                        }
+            }
     val hasModalOpen =
             showPlaybackSettingsDialog ||
                     showResolutionDialog ||
@@ -1621,175 +1492,116 @@ internal fun PlayerOverlay(
         return normalized.takeIf { it.isNotBlank() } ?: fallback
     }
 
-    suspend fun writeOffsetSubtitleContent(
-        subtitle: ActiveSubtitle,
-        adjustedContent: ByteArray,
-        offsetMs: Long
-    ): Uri? = withContext(Dispatchers.IO) {
-        val fileName = subtitle.fileName ?: return@withContext null
-        val extension = fileName.substringAfterLast('.', "").ifBlank { "srt" }
-        val baseName = fileName.substringBeforeLast('.', fileName)
-        val safeMediaKey = sanitizeSubtitlePathComponent(mediaId, "media")
-        val safeBaseName = sanitizeSubtitlePathComponent(baseName, "subtitle")
-        val dir = java.io.File(context.cacheDir, "subtitles/offset").also { it.mkdirs() }
-        val offsetToken = if (offsetMs >= 0L) "p$offsetMs" else "n${abs(offsetMs)}"
-        val target = java.io.File(
-            dir,
-            "${safeMediaKey}_${safeBaseName}_offset_$offsetToken.$extension"
-        )
-        target.writeBytes(adjustedContent)
-        Uri.fromFile(target)
-    }
-
-    suspend fun applyOffsetToSubtitle(subtitle: ActiveSubtitle, offsetMs: Long) {
-        val format = subtitleFormat(subtitle.fileName)
-        if (format == SubtitleFormat.UNKNOWN) return
-        val original = subtitle.originalContent ?: return
-        val adjustedContent = applySubtitleOffset(original, offsetMs, format)
-        val subtitleUri =
-            if (offsetMs == 0L) {
-                subtitle.uri
-            } else {
-                writeOffsetSubtitleContent(subtitle, adjustedContent, offsetMs) ?: subtitle.uri
-            }
-        playbackEngine.addSubtitle(
-            subtitleUri = subtitleUri,
-            language = subtitle.language,
-            label = subtitle.label,
-            mimeType = subtitleMimeType(subtitle.fileName)
-        )
-        activeSubtitle = subtitle
-        lastAppliedOffsetMs = offsetMs
-        publishSubtitleState(subtitle, offsetMs)
-    }
-
-    fun scheduleOffsetApply(newOffset: Long) {
-        val subtitle = activeSubtitle ?: return
-        if (subtitle.originalContent == null || !isOffsetSupported(subtitle.fileName)) return
-        if (newOffset == lastAppliedOffsetMs) return
-        offsetApplyJob?.cancel()
-        offsetApplyJob = null
-        offsetApplyJob = subtitleCoroutineScope.launch {
-            delay(SUBTITLE_OFFSET_PREVIEW_DEBOUNCE_MS)
-            applyOffsetToSubtitle(subtitle, newOffset)
-        }
-    }
-
-    fun applyOffsetNow(newOffset: Long) {
-        val subtitle = activeSubtitle ?: return
-        if (subtitle.originalContent == null || !isOffsetSupported(subtitle.fileName)) return
-        offsetApplyJob?.cancel()
-        offsetApplyJob = null
-        offsetApplyJob = subtitleCoroutineScope.launch {
-            applyOffsetToSubtitle(subtitle, newOffset)
-        }
+    // Timing changes redraw the subtitles only, and are saved when Done is pressed.
+    fun applySubtitleOffset(offsetMs: Long) {
+        if (activeSubtitle == null) return
+        subtitleOffsetMs = offsetMs
+        playbackEngine.setSubtitlesEnabled(true)
     }
 
     LaunchedEffect(mediaId, persistedSubtitleState?.fileName) {
         if (mediaId.isBlank()) {
             activeSubtitle = null
             subtitleOffsetMs = 0L
-            lastAppliedOffsetMs = 0L
             hasCachedSubtitle = false
             onSubtitleStateChanged(null)
             return@LaunchedEffect
         }
 
         val cachedSubtitles = withContext(Dispatchers.IO) {
-            subtitleRepository.getCachedSubtitlesForMedia(mediaId)
+            subtitleRepository.getCachedSubtitlesForTitle(mediaId, subtitleOffKey)
         }
         hasCachedSubtitle = cachedSubtitles.isNotEmpty()
+        // Saving a timing names the file; if it is already attached, leave the video alone.
+        val attached = activeSubtitle
+        if (
+            attached != null &&
+                attached.fileName == persistedSubtitleState?.fileName &&
+                player.hasSubtitleFile(attached.uri)
+        ) {
+            subtitleOffsetMs =
+                subtitleMemory.offsetMs(subtitleOffKey, attached.fileName) ?: persistedSubtitleState?.offsetMs ?: 0L
+            return@LaunchedEffect
+        }
         val preferredSubtitle =
-            persistedSubtitleState?.fileName?.let { preferredFileName ->
+            (subtitleMemory.fileName(subtitleOffKey) ?: persistedSubtitleState?.fileName)?.let { preferredFileName ->
                 cachedSubtitles.firstOrNull { it.fileName == preferredFileName }
             }
         val selectedSubtitle = preferredSubtitle ?: cachedSubtitles.firstOrNull()
-        val restoredOffsetMs = if (preferredSubtitle != null) {
-            persistedSubtitleState?.offsetMs ?: 0L
-        } else {
-            0L
+        // The saved watch entry only describes the file it was saved with.
+        val savedForFile =
+            persistedSubtitleState?.takeIf { it.fileName == selectedSubtitle?.fileName }
+        val rememberedOffsetMs =
+            selectedSubtitle?.let { subtitleMemory.offsetMs(subtitleOffKey, it.fileName) }
+        val restoredOffsetMs = rememberedOffsetMs ?: savedForFile?.offsetMs ?: 0L
+        // An episode returned to still carries its file; keep the name it was attached under.
+        val attachedLabel = selectedSubtitle?.let { cached ->
+            player.currentMediaItem?.localConfiguration?.subtitleConfigurations
+                ?.firstOrNull { it.uri == cached.uri }?.label
         }
 
-        activeSubtitle = selectedSubtitle?.let { cached ->
+        // Without a saved choice a cached file may be another title's, so leave it unloaded.
+        val wanted = preferredSubtitle != null || rememberedOffsetMs != null
+        activeSubtitle = selectedSubtitle?.takeIf { wanted }?.let { cached ->
             val originalContent = loadSubtitleContent(cached.uri)
             ActiveSubtitle(
                 uri = cached.uri,
-                language = if (preferredSubtitle != null) {
-                    persistedSubtitleState?.language?.takeUnless { it.isBlank() } ?: cached.language
-                } else {
-                    cached.language
-                },
-                label = if (preferredSubtitle != null) {
-                    persistedSubtitleState?.label?.takeUnless { it.isBlank() }
-                        ?: "Cached ${cached.language.uppercase()}"
-                } else {
-                    "Cached ${cached.language.uppercase()}"
-                },
+                language = savedForFile?.language?.takeUnless { it.isBlank() } ?: cached.language,
+                label = attachedLabel
+                    ?: savedForFile?.label?.takeUnless { it.isBlank() }
+                    ?: "Cached ${cached.language.uppercase()}",
                 fileName = cached.fileName,
                 originalContent = originalContent
             )
         }
         subtitleOffsetMs = restoredOffsetMs
-        lastAppliedOffsetMs = 0L
 
         val subtitleToRestore = activeSubtitle
-        if (preferredSubtitle != null && subtitleToRestore != null) {
-            playbackEngine.setSubtitlesEnabled(true)
-            if (
-                restoredOffsetMs != 0L &&
-                    subtitleToRestore.originalContent != null &&
-                    isOffsetSupported(subtitleToRestore.fileName)
-            ) {
-                applyOffsetToSubtitle(subtitleToRestore, restoredOffsetMs)
-            } else {
-                playbackEngine.addSubtitle(
-                    subtitleUri = subtitleToRestore.uri,
-                    language = subtitleToRestore.language,
-                    label = subtitleToRestore.label,
-                    mimeType = subtitleMimeType(subtitleToRestore.fileName)
-                )
-                publishSubtitleState(subtitleToRestore, restoredOffsetMs)
-            }
+        if (wanted && subtitleToRestore != null) {
+            val show = subtitleMemory.isShown(subtitleOffKey, subtitlesEnabledByDefault)
+            playbackEngine.setSubtitlesEnabled(show)
+            // An already attached file is only selected again, without reloading the video.
+            playbackEngine.addSubtitle(
+                subtitleUri = subtitleToRestore.uri,
+                language = subtitleToRestore.language,
+                label = subtitleToRestore.label,
+                mimeType = subtitleMimeType(subtitleToRestore.fileName),
+                enabled = show,
+                reload = attachedLabel == null,
+                pick = subtitleMemory.builtInPick(subtitleOffKey)
+            )
+            publishSubtitleState(subtitleToRestore, restoredOffsetMs)
         }
     }
 
     LaunchedEffect(showSubtitleOptionsDialog, mediaId) {
         if (showSubtitleOptionsDialog && activeSubtitle == null && mediaId.isNotBlank()) {
-            withContext(Dispatchers.IO) {
-                subtitleRepository.getCachedSubtitlesForMedia(mediaId)
-            }.firstOrNull()?.let { cached ->
-                val originalContent = loadSubtitleContent(cached.uri)
-                activeSubtitle =
-                    ActiveSubtitle(
-                        uri = cached.uri,
-                        language = cached.language,
-                        label = "Cached ${cached.language.uppercase()}",
-                        fileName = cached.fileName,
-                        originalContent = originalContent
-                    )
-            }
             hasCachedSubtitle =
                     withContext(Dispatchers.IO) {
-                        subtitleRepository.getCachedSubtitlesForMedia(mediaId).isNotEmpty()
+                        subtitleRepository.getCachedSubtitlesForTitle(mediaId, subtitleOffKey).isNotEmpty()
                     }
         }
     }
 
     val latestMediaId by rememberUpdatedState(mediaId)
+    LaunchedEffect(mediaId) { showSubtitleTimingDialog = false }
     val toggleSubtitles: () -> Unit = {
         subtitleCoroutineScope.launch {
             if (subtitlesEnabled) {
+                subtitleMemory.setOff(subtitleOffKey, true)
                 // Keep loaded subtitle tracks in the MediaItem; only disable rendering.
                 playbackEngine.setSubtitlesEnabled(false)
                 return@launch
             }
 
             if (hasExternalSubtitles(player)) {
+                subtitleMemory.setOff(subtitleOffKey, false)
                 playbackEngine.setSubtitlesEnabled(true)
                 return@launch
             }
 
             if (hasEmbeddedTextTracks(player)) {
+                subtitleMemory.setOff(subtitleOffKey, false)
                 playbackEngine.setSubtitlesEnabled(true)
                 return@launch
             }
@@ -1802,7 +1614,7 @@ internal fun PlayerOverlay(
                     } else {
                         withContext(Dispatchers.IO) {
                             subtitleRepository
-                                    .getCachedSubtitlesForMedia(requestedMediaId)
+                                    .getCachedSubtitlesForTitle(requestedMediaId, subtitleOffKey)
                                     .firstOrNull()
                                     ?.let { cached ->
                                         val originalContent = loadSubtitleContent(cached.uri)
@@ -1834,22 +1646,16 @@ internal fun PlayerOverlay(
                         .show()
             } else {
                 activeSubtitle = subtitleToApply
+                subtitleMemory.setOff(subtitleOffKey, false)
                 playbackEngine.setSubtitlesEnabled(true)
-                if (
-                    subtitleOffsetMs != 0L &&
-                        subtitleToApply.originalContent != null &&
-                        isOffsetSupported(subtitleToApply.fileName)
-                ) {
-                    applyOffsetToSubtitle(subtitleToApply, subtitleOffsetMs)
-                } else {
-                    playbackEngine.addSubtitle(
-                            subtitleUri = subtitleToApply.uri,
-                            language = subtitleToApply.language,
-                            label = subtitleToApply.label,
-                            mimeType = subtitleMimeType(subtitleToApply.fileName)
-                    )
-                    publishSubtitleState(subtitleToApply, subtitleOffsetMs)
-                }
+                playbackEngine.addSubtitle(
+                        subtitleUri = subtitleToApply.uri,
+                        language = subtitleToApply.language,
+                        label = subtitleToApply.label,
+                        mimeType = subtitleMimeType(subtitleToApply.fileName)
+                )
+                subtitleMemory.remember(subtitleOffKey, subtitleToApply.fileName, subtitleOffsetMs)
+                publishSubtitleState(subtitleToApply, subtitleOffsetMs)
             }
         }
     }
@@ -2015,33 +1821,28 @@ internal fun PlayerOverlay(
         }
     }
 
-    val openSubtitleTimingDialog: () -> Unit = {
+    val openSubtitleTimingDialog: () -> Unit = open@{
+        if (!isTextTrackEnabled(player.trackSelectionParameters)) {
+            Toast.makeText(context, "Turn on subtitles first", Toast.LENGTH_SHORT).show()
+            return@open
+        }
         subtitleCoroutineScope.launch {
+            val requestedMediaId = mediaId
+            val requestedPlayerMediaId = player.currentMediaItem?.mediaId
             if (activeSubtitle == null && hasEmbeddedTextTracks(player)) {
                 Toast.makeText(
                     context,
-                    "Embedded subtitle timing offset is not supported yet",
+                    "Timing works with downloaded subtitles only",
                     Toast.LENGTH_SHORT
                 ).show()
                 return@launch
             }
-            val subtitle =
-                activeSubtitle ?: withContext(Dispatchers.IO) {
-                    subtitleRepository.getCachedSubtitlesForMedia(mediaId)
-                }.firstOrNull()?.let { cached ->
-                    ActiveSubtitle(
-                        uri = cached.uri,
-                        language = cached.language,
-                        label = "Cached ${cached.language.uppercase()}",
-                        fileName = cached.fileName,
-                        originalContent = null
-                    )
-                }
+            val subtitle = activeSubtitle
 
             if (subtitle == null) {
                 Toast.makeText(
                     context,
-                    "No subtitle available for timing adjustment",
+                    "Download a subtitle first",
                     Toast.LENGTH_SHORT
                 ).show()
                 return@launch
@@ -2070,10 +1871,52 @@ internal fun PlayerOverlay(
                     }
                     subtitle.copy(originalContent = loaded)
                 }
+            val parses = withContext(Dispatchers.Default) {
+                withContent.originalContent != null &&
+                    parseSubtitleFile(
+                        withContent.originalContent,
+                        subtitleMimeType(withContent.fileName)
+                    ).isNotEmpty()
+            }
+            if (!parses) {
+                Toast.makeText(
+                    context,
+                    "Couldn't read this subtitle file for timing adjustment",
+                    Toast.LENGTH_SHORT
+                ).show()
+                return@launch
+            }
+            if (
+                requestedMediaId != latestMediaId ||
+                    requestedPlayerMediaId != player.currentMediaItem?.mediaId
+            ) {
+                return@launch
+            }
+            val showing = player.selectedTextLabels()
+            if (showing.isNotEmpty() && withContent.label !in showing) {
+                Toast.makeText(
+                    context,
+                    "Switch to the downloaded subtitle to adjust its timing",
+                    Toast.LENGTH_SHORT
+                ).show()
+                return@launch
+            }
             activeSubtitle = withContent
+            subtitlesShowingAtTimingStart = showing.isNotEmpty()
+            // Attach now, so no adjustment ever has to.
+            if (!player.hasSubtitleFile(withContent.uri)) {
+                playbackEngine.addSubtitle(
+                    subtitleUri = withContent.uri,
+                    language = withContent.language,
+                    label = withContent.label,
+                    mimeType = subtitleMimeType(withContent.fileName)
+                )
+                publishSubtitleState(withContent, subtitleOffsetMs)
+            }
             subtitleTimingSessionStartOffsetMs = subtitleOffsetMs
             showSubtitleDialog = false
             showSubtitleOptionsDialog = false
+            playerView?.hideController()
             showSubtitleTimingDialog = true
         }
     }
@@ -2337,7 +2180,14 @@ internal fun PlayerOverlay(
         view.onSubtitleDownloadClick = { showSubtitleDialog = true }
         view.onSubtitleToggleClick = { showSubtitleOptionsDialog = true }
         view.onSubtitleTimingClick = openSubtitleTimingDialog
+        // Only a downloaded subtitle can be shifted, so without one it is dimmed.
+        view.setSubtitleTimingAvailable(subtitlesEnabled && activeSubtitle != null)
         view.subtitleAppearanceSettings = subtitleAppearanceSettings
+        // Null keeps the player's own subtitles on screen.
+        val (parsedUri, entries) = parsedSubtitle
+        view.shiftedSubtitles = activeSubtitle
+            ?.takeIf { it.uri == parsedUri && entries.isNotEmpty() }
+            ?.let { ShiftedSubtitles(entries, it.label, subtitleOffsetMs) }
         view.onAudioTrackClick = { showAudioTrackDialog = true }
         view.onAudioBoostClick = { showAudioBoostDialog = true }
         view.onSettingsClick = { showPlaybackSettingsDialog = true }
@@ -2558,7 +2408,6 @@ internal fun PlayerOverlay(
             activeSubtitle = activeSubtitle,
             subtitleOffsetMs = subtitleOffsetMs,
             subtitleTimingSessionStartOffsetMs = subtitleTimingSessionStartOffsetMs,
-            lastAppliedOffsetMs = lastAppliedOffsetMs,
             isDualScreenActive = isDualScreenActive,
             dualScreenFullscreenTile = dualScreenFullscreenTile,
             primaryPlayer = player,
@@ -2595,26 +2444,22 @@ internal fun PlayerOverlay(
             selectedLiveGuideTickerLoading = selectedLiveGuideTickerLoading,
             liveGuideReturnCategoryAtTop = liveGuideReturnCategoryAtTop,
             onDismissNextEpisodePrompt = dismissNextEpisodePrompt,
-            onSubtitleTimingOffsetChange = { newOffset ->
-                subtitleOffsetMs = newOffset
-                scheduleOffsetApply(newOffset)
-            },
+            onSubtitleTimingOffsetChange = ::applySubtitleOffset,
             onSubtitleTimingCancel = {
-                offsetApplyJob?.cancel()
-                offsetApplyJob = null
-                val restoreOffset = subtitleTimingSessionStartOffsetMs
-                subtitleOffsetMs = restoreOffset
                 showSubtitleTimingDialog = false
-                if (restoreOffset != lastAppliedOffsetMs) {
-                    applyOffsetNow(restoreOffset)
+                if (subtitleOffsetMs != subtitleTimingSessionStartOffsetMs) {
+                    applySubtitleOffset(subtitleTimingSessionStartOffsetMs)
+                }
+                // Changing the timing turns subtitles on; cancelling puts them back off.
+                if (!subtitlesShowingAtTimingStart) {
+                    playbackEngine.setSubtitlesEnabled(false)
                 }
             },
             onSubtitleTimingDismiss = {
-                offsetApplyJob?.cancel()
-                offsetApplyJob = null
                 showSubtitleTimingDialog = false
-                if (subtitleOffsetMs != lastAppliedOffsetMs) {
-                    applyOffsetNow(subtitleOffsetMs)
+                activeSubtitle?.let {
+                    subtitleMemory.remember(subtitleOffKey, it.fileName, subtitleOffsetMs)
+                    publishSubtitleState(it, subtitleOffsetMs)
                 }
             },
             onOpenActionMenu = { tile -> dualActionMenuTile = tile },
@@ -2754,6 +2599,7 @@ internal fun PlayerOverlay(
         subtitleRepository = subtitleRepository,
         subtitleCoroutineScope = subtitleCoroutineScope,
         mediaId = mediaId,
+        subtitleOffKey = subtitleOffKey,
         onRequestOpenSubtitlesApiKey = onRequestOpenSubtitlesApiKey,
         publishSubtitleState = ::publishSubtitleState,
         toggleSubtitles = toggleSubtitles,
@@ -2763,7 +2609,6 @@ internal fun PlayerOverlay(
         onSubtitlesEnabledChange = { subtitlesEnabled = it },
         onActiveSubtitleChange = { activeSubtitle = it },
         onSubtitleOffsetMsReset = { subtitleOffsetMs = 0L },
-        onLastAppliedOffsetMsReset = { lastAppliedOffsetMs = 0L },
         onShowSubtitleTrackDialogChange = { showSubtitleTrackDialog = it },
         onShowSubtitleOptionsDialogChange = { showSubtitleOptionsDialog = it },
         onShowAudioTrackDialogChange = { showAudioTrackDialog = it },
@@ -2791,7 +2636,6 @@ private fun BoxScope.PlayerBoxOverlays(
     activeSubtitle: ActiveSubtitle?,
     subtitleOffsetMs: Long,
     subtitleTimingSessionStartOffsetMs: Long,
-    lastAppliedOffsetMs: Long,
     isDualScreenActive: Boolean,
     dualScreenFullscreenTile: DualTile?,
     primaryPlayer: Player,
@@ -2915,12 +2759,9 @@ private fun BoxScope.PlayerBoxOverlays(
     }
 
     if (showSubtitleTimingDialog && activeSubtitle != null && isOffsetSupported(activeSubtitle.fileName)) {
-        SubtitleOffsetDialog(
+        SubtitleTimingDialog(
             offsetMs = subtitleOffsetMs,
-            onOffsetChange = { newOffset ->
-                if (newOffset == subtitleOffsetMs) return@SubtitleOffsetDialog
-                onSubtitleTimingOffsetChange(newOffset)
-            },
+            onOffsetChange = onSubtitleTimingOffsetChange,
             onCancel = onSubtitleTimingCancel,
             onDismiss = onSubtitleTimingDismiss
         )
@@ -3013,6 +2854,7 @@ private fun PlayerDialogsSection(
     subtitleRepository: SubtitleRepository,
     subtitleCoroutineScope: CoroutineScope,
     mediaId: String,
+    subtitleOffKey: String,
     onRequestOpenSubtitlesApiKey: () -> Unit,
     publishSubtitleState: (ActiveSubtitle?, Long) -> Unit,
     toggleSubtitles: () -> Unit,
@@ -3022,7 +2864,6 @@ private fun PlayerDialogsSection(
     onSubtitlesEnabledChange: (Boolean) -> Unit,
     onActiveSubtitleChange: (ActiveSubtitle?) -> Unit,
     onSubtitleOffsetMsReset: () -> Unit,
-    onLastAppliedOffsetMsReset: () -> Unit,
     onShowSubtitleTrackDialogChange: (Boolean) -> Unit,
     onShowSubtitleOptionsDialogChange: (Boolean) -> Unit,
     onShowAudioTrackDialogChange: (Boolean) -> Unit,
@@ -3033,6 +2874,8 @@ private fun PlayerDialogsSection(
     onShowPlaybackSpeedDialogChange: (Boolean) -> Unit,
     onShowResolutionDialogChange: (Boolean) -> Unit,
 ) {
+    val dialogContext = LocalContext.current
+    val dialogMemory = remember { SubtitleMemory(dialogContext) }
     if (showSubtitleDialog) {
         val subtitleQuery = remember(title) { sanitizeSubtitleQuery(title) }
         SubtitleSearchDialog(
@@ -3069,6 +2912,7 @@ private fun PlayerDialogsSection(
                 }
             },
             onSelect = { subtitle ->
+                val requestedPlayerMediaId = playbackEngine.player?.currentMediaItem?.mediaId
                 onSubtitleDialogStateChange(SubtitleDialogState.Downloading(subtitle))
                 subtitleCoroutineScope.launch {
                     val result =
@@ -3076,7 +2920,7 @@ private fun PlayerDialogsSection(
                             apiKey = openSubtitlesApiKey,
                             userAgent = openSubtitlesUserAgent,
                             subtitle = subtitle,
-                            mediaId = mediaId
+                            mediaId = subtitleRepository.cacheIdFor(mediaId, subtitleOffKey)
                         )
                     if (result.isSuccess) {
                         val cachedSubtitle = result.getOrThrow()
@@ -3095,9 +2939,15 @@ private fun PlayerDialogsSection(
                             fileName = cachedSubtitle.fileName,
                             originalContent = originalContent
                         )
+                        dialogMemory.setOff(subtitleOffKey, false)
+                        dialogMemory.remember(subtitleOffKey, newSubtitle.fileName, 0L)
+                        if (playbackEngine.player?.currentMediaItem?.mediaId != requestedPlayerMediaId) {
+                            onShowSubtitleDialogChange(false)
+                            onSubtitleDialogStateChange(SubtitleDialogState.Idle)
+                            return@launch
+                        }
                         onActiveSubtitleChange(newSubtitle)
                         onSubtitleOffsetMsReset()
-                        onLastAppliedOffsetMsReset()
                         val mimeType = subtitleMimeType(cachedSubtitle.fileName)
                         playbackEngine.addSubtitle(
                             subtitleUri = cachedSubtitle.uri,
@@ -3155,6 +3005,9 @@ private fun PlayerDialogsSection(
         SubtitleTrackDialog(
             availableTracks = playbackEngine.getAvailableSubtitleTracks(),
             onTrackSelected = { groupIndex, trackIndex ->
+                dialogMemory.setOff(subtitleOffKey, false)
+                val builtIn = playbackEngine.player?.builtInTrackAt(groupIndex, trackIndex)
+                dialogMemory.setBuiltInPick(subtitleOffKey, builtIn?.first.orEmpty(), builtIn?.second)
                 playbackEngine.selectSubtitleTrack(groupIndex, trackIndex)
             },
             onDismiss = { onShowSubtitleTrackDialogChange(false) }

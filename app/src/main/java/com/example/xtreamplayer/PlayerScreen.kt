@@ -26,6 +26,7 @@ internal fun PlayerScreen(
     playbackEngine: Media3PlaybackEngine,
     subtitleRepository: SubtitleRepository,
     settings: SettingsState,
+    accountKey: String,
     onRequestOpenSubtitlesApiKey: () -> Unit,
     onExitPlayback: () -> Unit,
     onPlayNextEpisode: () -> Unit,
@@ -68,6 +69,9 @@ internal fun PlayerScreen(
         playbackEngine = playbackEngine,
         subtitleRepository = subtitleRepository,
         subtitleAppearanceSettings = settings.subtitleAppearance,
+        subtitlesEnabledByDefault = settings.subtitlesEnabled,
+        // Stream ids repeat across accounts and content types.
+        subtitleOffKey = activePlaybackItem?.let { "$accountKey|$currentType|${it.streamId}" }.orEmpty(),
         openSubtitlesApiKey = settings.openSubtitlesApiKey,
         openSubtitlesUserAgent = settings.openSubtitlesUserAgent,
         mediaId = activePlaybackItem?.streamId?.toString() ?: "",

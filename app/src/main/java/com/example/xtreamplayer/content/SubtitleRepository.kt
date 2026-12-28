@@ -9,6 +9,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import timber.log.Timber
+import java.security.MessageDigest
 import java.io.File
 import java.util.zip.GZIPInputStream
 import java.util.zip.ZipInputStream
@@ -230,6 +231,21 @@ class SubtitleRepository(
             null
         }
     }
+
+    /**
+     * The name downloads are cached under. Stream IDs repeat across accounts and content types,
+     * so it carries a digest of the whole title key.
+     */
+    fun cacheIdFor(mediaId: String, titleKey: String): String {
+        if (titleKey.isBlank()) return mediaId
+        val digest = MessageDigest.getInstance("SHA-256").digest(titleKey.toByteArray())
+        return mediaId + "-" + digest.take(8).joinToString("") { "%02x".format(it) }
+    }
+
+    /** Falls back to the plain ID, which is how earlier downloads were named. */
+    fun getCachedSubtitlesForTitle(mediaId: String, titleKey: String): List<CachedSubtitle> =
+        getCachedSubtitlesForMedia(cacheIdFor(mediaId, titleKey))
+            .ifEmpty { getCachedSubtitlesForMedia(mediaId) }
 
     fun getCachedSubtitlesForMedia(mediaId: String): List<CachedSubtitle> {
         val targetMediaKey = mediaCacheKey(mediaId)
