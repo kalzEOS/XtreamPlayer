@@ -496,6 +496,26 @@ class Media3PlaybackEngine(
         }
     }
 
+    private var suspended = false
+
+    /** Lets go of the provider connection while the app is off screen. */
+    fun suspendLive() {
+        if (player.playbackState == Player.STATE_IDLE && player.playerError == null) return
+        suspended = true
+        player.stop()
+        timeshift.stop()
+        resetTimeshiftPosition()
+    }
+
+    /** Back on screen: the channel starts again at live, still paused if it was paused. */
+    fun resumeLive() {
+        if (!suspended) return
+        suspended = false
+        timeshift.restore()
+        player.seekToDefaultPosition()
+        player.prepare()
+    }
+
     /** Swaps the playing item for another source and keeps the rest of the channel list. */
     fun replaceCurrentItem(item: MediaItem) {
         val items = MutableList(player.mediaItemCount, player::getMediaItemAt)
