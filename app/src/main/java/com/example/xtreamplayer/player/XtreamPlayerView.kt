@@ -166,6 +166,8 @@ class XtreamPlayerView @JvmOverloads constructor(
         }
     var nowPlayingInfoText: String? = null
         set(value) {
+            // The screen sets this on every refresh; rebinding would restart the ticker.
+            if (field == value) return
             field = value
             bindNowPlayingInfoView()
         }
@@ -1552,6 +1554,6 @@ private fun formatTimeMsAlwaysHms(ms: Long): String {
     return String.format(Locale.US, "%d:%02d:%02d", hours, minutes, seconds)
 }
 
-private const val LIVE_SEEK_STEP_MS = 10_000L
+private const val LIVE_SEEK_STEP_MS = 5_000L
 private const val LIVE_REWIND_RANGE_MS = Media3PlaybackEngine.LIVE_REWIND_LIMIT_MS
 private const val LIVE_BEHIND_THRESHOLD_MS = Media3PlaybackEngine.LIVE_BEHIND_THRESHOLD_MS

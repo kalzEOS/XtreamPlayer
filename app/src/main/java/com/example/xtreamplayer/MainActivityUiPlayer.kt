@@ -1936,12 +1936,14 @@ internal fun PlayerOverlay(
     }
 
     DisposableEffect(isDualScreenActive, currentContentType) {
+        playbackEngine.dualScreen = isDualScreenActive
         if (isDualScreenActive || currentContentType == ContentType.LIVE) {
             player.repeatMode = Player.REPEAT_MODE_ONE
         } else {
             player.repeatMode = Player.REPEAT_MODE_OFF
         }
         onDispose {
+            playbackEngine.dualScreen = false
             player.repeatMode = Player.REPEAT_MODE_OFF
         }
     }
@@ -3893,7 +3895,9 @@ private fun LiveGuideTickerText(text: String) {
             )
         } else {
             Row(
-                    modifier = Modifier.offset { IntOffset(offsetX.value.roundToInt(), 0) },
+                    // Unbounded, or the row's width would cut the text short.
+                    modifier = Modifier.offset { IntOffset(offsetX.value.roundToInt(), 0) }
+                            .wrapContentWidth(align = Alignment.Start, unbounded = true),
                     horizontalArrangement = Arrangement.spacedBy(loopGap)
             ) {
                 LiveGuideTickerLabel(text = text, style = textStyle)

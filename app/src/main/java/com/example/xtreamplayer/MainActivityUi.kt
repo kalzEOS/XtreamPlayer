@@ -370,7 +370,6 @@ fun RootScreen(
     var playbackFallbackAttempts by playerViewModel.playbackFallbackAttempts
     var playbackPrimaryRetries by playerViewModel.playbackPrimaryRetries
     var playbackRecoveryJob by remember { mutableStateOf<Job?>(null) }
-    var liveReconnectAttempts by playerViewModel.liveReconnectAttempts
     var liveReconnectJob by playerViewModel.liveReconnectJob
     var pendingResume by playerViewModel.pendingResume
     var syncPausedForPlayback by remember { mutableStateOf(false) }
@@ -1620,16 +1619,19 @@ fun RootScreen(
     fun attemptLiveReconnect(): Boolean {
         val item = activePlaybackItem
         if (item?.contentType != ContentType.LIVE) return false
-        if (liveReconnectAttempts >= LIVE_RECONNECT_MAX_ATTEMPTS) return false
+        if (playbackEngine.dualScreen) return true
         if (liveReconnectJob?.isActive == true) return true
-        liveReconnectAttempts += 1
+        if (!playbackEngine.claimLiveRetry()) return false
         Toast.makeText(context, "Reconnecting...", Toast.LENGTH_SHORT).show()
+        val failedMediaId = playbackEngine.player.currentMediaItem?.mediaId
         liveReconnectJob =
                 coroutineScope.launch {
                     delay(LIVE_RECONNECT_DELAY_MS)
-                    val player: ExoPlayer? = playbackEngine.player
-                    player?.prepare()
-                    player?.playWhenReady = true
+                    val player = playbackEngine.player
+                    // Not if the viewer has since changed channels or paused.
+                    if (player.currentMediaItem?.mediaId == failedMediaId && player.playWhenReady) {
+                        player.prepare()
+                    }
                 }
         return true
     }
@@ -1684,11 +1686,16 @@ fun RootScreen(
 
     val latestPlaybackSettingsController by rememberUpdatedState(playbackSettingsController)
 
-    DisposableEffect(playbackEngine, playerResetNonce) {
+    // Live and VOD use different buffers, so the engine swaps players; follow the current one.
+    val enginePlayer = playbackEngine.player
+    DisposableEffect(playbackEngine, playerResetNonce, enginePlayer) {
         var pendingEpisodeResume: Job? = null
         val listener =
                 object : Player.Listener {
                     override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+                        // Another channel must not wait behind the old one's retry.
+                        liveReconnectJob?.cancel()
+                        liveReconnectJob = null
                         syncPlaybackStateFromPlayer(mediaItem)
                     }
 
@@ -1739,7 +1746,6 @@ fun RootScreen(
                         if (playbackState == Player.STATE_READY &&
                                         activePlaybackItem?.contentType == ContentType.LIVE
                         ) {
-                            liveReconnectAttempts = 0
                             liveReconnectJob?.cancel()
                             liveReconnectJob = null
                         }
@@ -1781,8 +1787,10 @@ fun RootScreen(
                         val mediaId = playbackEngine.player.currentMediaItem?.mediaId
                         if (mediaId != null) {
                             val transientRetryCount = playbackPrimaryRetries[mediaId] ?: 0
+                            // Live has already used its shared retries above.
                             if (
-                                isTransientPlaybackError(error) &&
+                                activePlaybackItem?.contentType != ContentType.LIVE &&
+                                    isTransientPlaybackError(error) &&
                                     transientRetryCount < PLAYBACK_PRIMARY_RETRY_MAX
                             ) {
                                 val nextRetryCount = transientRetryCount + 1
@@ -1836,7 +1844,7 @@ fun RootScreen(
                                 ).show()
                                 val currentItem = playbackEngine.player.currentMediaItem
                                 if (currentItem != null) {
-                                    playbackEngine.player.setMediaItem(
+                                    playbackEngine.replaceCurrentItem(
                                             currentItem.buildUpon()
                                                     .setUri(nextUri)
                                                     .setMimeType(guessMimeTypeForUri(nextUri))
@@ -1852,8 +1860,11 @@ fun RootScreen(
                                     if (playbackRecoveryJob?.isActive != true) {
                                         playbackRecoveryJob =
                                             coroutineScope.launch {
+                                                // Dead channels are normal in live TV, not a sign of
+                                                // stale app state.
                                                 val recovered =
-                                                    recoverPlaybackIfAppStateWentStale(mediaId)
+                                                    activePlaybackItem?.contentType != ContentType.LIVE &&
+                                                        recoverPlaybackIfAppStateWentStale(mediaId)
                                                 if (recovered) return@launch
                                                 AppDiagnostics.recordError(
                                                     event = "playback_fallback_exhausted",
@@ -1897,10 +1908,10 @@ fun RootScreen(
                         // Player is now in error state but Next/Previous navigation will still work
                     }
                 }
-        playbackEngine.player.addListener(listener)
+        enginePlayer.addListener(listener)
         latestPlaybackSettingsController.bind(playbackEngine)
         onDispose {
-            playbackEngine.player.removeListener(listener)
+            enginePlayer.removeListener(listener)
             latestPlaybackSettingsController.unbind(playbackEngine)
             // NOTE: Don't release player here - it's released in Activity.onDestroy()
         }
@@ -3400,7 +3411,6 @@ private suspend fun requestFocusWithFrameRetries(
 private const val POSTER_ASPECT_RATIO = 2f / 3f
 private const val LANDSCAPE_ASPECT_RATIO = 16f / 9f
 private const val NAV_ANIM_DURATION_MS = 180
-private const val LIVE_RECONNECT_MAX_ATTEMPTS = 3
 private const val LIVE_RECONNECT_DELAY_MS = 1_000L
 private const val PLAYBACK_PRIMARY_RETRY_MAX = 1
 private const val PLAYBACK_PRIMARY_RETRY_DELAY_MS = 650L

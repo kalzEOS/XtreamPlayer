@@ -207,7 +207,7 @@
                 android:contentDescription="@string/xp_controls_next_description" />
         </LinearLayout>
 
-        <TextView
+        <com.example.xtreamplayer.player.TickerTextView
             android:id="@+id/exo_now_playing_info"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
