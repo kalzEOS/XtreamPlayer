@@ -376,6 +376,7 @@ fun RootScreen(
     var resumePositionMs by playerViewModel.resumePositionMs
     var resumeFocusId by playerViewModel.resumeFocusId
     var activePlaybackSubtitleState by remember { mutableStateOf<PlaybackSubtitleState?>(null) }
+    var leavingSubtitleState by remember { mutableStateOf<PlaybackSubtitleState?>(null) }
     var activeLiveTargetOffsetMs by remember { mutableStateOf<Long?>(null) }
     var lastExitBackPressElapsedMs by remember { mutableLongStateOf(0L) }
     val resumeFocusRequester = remember { FocusRequester() }
@@ -1683,6 +1684,7 @@ fun RootScreen(
     val latestPlaybackSettingsController by rememberUpdatedState(playbackSettingsController)
 
     DisposableEffect(playbackEngine, playerResetNonce) {
+        var pendingEpisodeResume: Job? = null
         val listener =
                 object : Player.Listener {
                     override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
@@ -1694,7 +1696,33 @@ fun RootScreen(
                             newPosition: Player.PositionInfo,
                             reason: Int
                     ) {
+                        // Read what belongs to the old episode before syncing to the new one.
+                        val left =
+                                activePlaybackItems.firstOrNull {
+                                    queueMediaIdFor(it) == oldPosition.mediaItem?.mediaId
+                                }
+                        val leftSubtitle = leavingSubtitleState ?: activePlaybackSubtitleState
+                        leavingSubtitleState = null
+                        // A seek of the viewer's own beats a resume still being looked up.
+                        if (reason == Player.DISCONTINUITY_REASON_SEEK) {
+                            pendingEpisodeResume?.cancel()
+                        }
                         syncPlaybackStateFromPlayer(newPosition.mediaItem)
+                        val config = authState.activeConfig
+                        if (config != null &&
+                                        left?.contentType == ContentType.SERIES &&
+                                        isEpisodeChange(oldPosition, newPosition, reason)
+                        ) {
+                            pendingEpisodeResume = coroutineScope.resumeAcrossEpisodes(
+                                    player = playbackEngine.player,
+                                    repository = vodPlaybackStateRepository,
+                                    config = config,
+                                    oldPosition = oldPosition,
+                                    newPosition = newPosition,
+                                    oldTitle = left.title,
+                                    oldSubtitle = leftSubtitle
+                            )
+                        }
                     }
 
                     override fun onPlaybackStateChanged(playbackState: Int) {
@@ -2486,6 +2514,7 @@ fun RootScreen(
                 playbackEngine = playbackEngine,
                 subtitleRepository = subtitleRepository,
                 settings = effectivePlaybackSettings,
+                accountKey = authState.activeConfig?.let { "${it.baseUrl}|${it.username}" }.orEmpty(),
                 onRequestOpenSubtitlesApiKey = { showApiKeyDialog = true },
                 onExitPlayback = {
                     savePlaybackProgress()
@@ -2500,7 +2529,10 @@ fun RootScreen(
                     val player = playbackEngine.player
                     savePlaybackProgress()
                     val nextIndex = player.currentMediaItemIndex + 1
+                    val outgoingSubtitle = activePlaybackSubtitleState
                     if (syncPlaybackStateToQueueIndex(nextIndex)) {
+                        // Syncing just cleared it, and the episode change still needs it.
+                        leavingSubtitleState = outgoingSubtitle
                         player.seekTo(nextIndex, 0L)
                     } else {
                         player.seekToNextMediaItem()

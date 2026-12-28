@@ -1,6 +1,5 @@
 package com.example.xtreamplayer.ui
 
-import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -12,7 +11,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -44,15 +42,12 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.key.Key
-import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onKeyEvent
-import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -65,7 +60,6 @@ import com.example.xtreamplayer.player.SubtitleTrackInfo
 import com.example.xtreamplayer.player.VideoTrackInfo
 import com.example.xtreamplayer.ui.theme.AppTheme
 import kotlinx.coroutines.delay
-import java.util.Locale
 import kotlin.math.abs
 
 private val DialogBackground: Color
@@ -1139,44 +1133,50 @@ fun SubtitleTrackDialog(
                                     ),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                if (isSelected) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(8.dp)
-                                            .background(EnabledIndicatorColor, CircleShape)
-                                    )
-                                    Spacer(modifier = Modifier.width(12.dp))
-                                }
-
-                                Text(
-                                    text = track.label,
-                                    color = if (!track.isSupported || hasSingleTrack) {
-                                        MutedTextColor
-                                    } else {
-                                        AppTheme.colors.textPrimary
-                                    },
-                                    fontSize = 14.sp,
-                                    fontFamily = AppTheme.fontFamily
+                                // Rows without the dot keep its space, so names line up.
+                                Box(
+                                    modifier = Modifier
+                                        // Level with the name, not the middle of both lines.
+                                        .align(Alignment.Top)
+                                        .padding(top = 6.dp)
+                                        .size(8.dp)
+                                        .background(
+                                            if (isSelected) EnabledIndicatorColor else Color.Transparent,
+                                            CircleShape
+                                        )
                                 )
+                                Spacer(modifier = Modifier.width(12.dp))
 
-                                if (track.language != "Unknown" && !track.label.contains(track.language)) {
-                                    Spacer(modifier = Modifier.width(8.dp))
+                                // The engine ends the label with these; they belong with the details.
+                                val flag = listOf("Forced", "Default")
+                                    .firstOrNull { track.label.endsWith(" \u2022 $it") }
+                                val name = flag?.let { track.label.removeSuffix(" \u2022 $it") } ?: track.label
+                                val details = listOfNotNull(
+                                    track.language.takeIf { it != "Unknown" && it != name },
+                                    flag,
+                                    "Unsupported".takeIf { !track.isSupported }
+                                ).joinToString(" \u2022 ")
+
+                                Column {
                                     Text(
-                                        text = "(${track.language})",
-                                        color = MutedTextColor,
-                                        fontSize = 12.sp,
+                                        text = name,
+                                        color = if (!track.isSupported || hasSingleTrack) {
+                                            MutedTextColor
+                                        } else {
+                                            AppTheme.colors.textPrimary
+                                        },
+                                        fontSize = 14.sp,
                                         fontFamily = AppTheme.fontFamily
                                     )
-                                }
-
-                                if (!track.isSupported) {
-                                    Spacer(modifier = Modifier.width(8.dp))
-                                    Text(
-                                        text = "Unsupported",
-                                        color = MutedTextColor,
-                                        fontSize = 12.sp,
-                                        fontFamily = AppTheme.fontFamily
-                                    )
+                                    if (details.isNotEmpty()) {
+                                        Spacer(modifier = Modifier.height(4.dp))
+                                        Text(
+                                            text = details,
+                                            color = MutedTextColor,
+                                            fontSize = 12.sp,
+                                            fontFamily = AppTheme.fontFamily
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -1954,223 +1954,6 @@ private fun SettingsOptionRow(
             color = MutedTextColor,
             fontSize = 12.sp,
             fontFamily = AppTheme.fontFamily
-        )
-    }
-}
-
-@Composable
-fun SubtitleOffsetDialog(
-    offsetMs: Long,
-    onOffsetChange: (Long) -> Unit,
-    onDismiss: () -> Unit,
-    onCancel: (() -> Unit)? = null
-) {
-    AppDialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
-    ) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(top = 20.dp, end = 20.dp),
-            contentAlignment = Alignment.TopEnd
-        ) {
-            SubtitleOffsetControls(
-                offsetMs = offsetMs,
-                onOffsetChange = onOffsetChange,
-                onDismiss = onDismiss,
-                onCancel = onCancel
-            )
-        }
-    }
-}
-
-@Composable
-private fun SubtitleOffsetControls(
-    offsetMs: Long,
-    onOffsetChange: (Long) -> Unit,
-    onDismiss: () -> Unit,
-    onCancel: (() -> Unit)?
-) {
-    val smallStep = 100L  // 0.1 seconds
-    val largeStep = 500L  // 0.5 seconds
-    val minusLargeRequester = remember { FocusRequester() }
-    val plusLargeRequester = remember { FocusRequester() }
-    val minusSmallRequester = remember { FocusRequester() }
-    val resetRequester = remember { FocusRequester() }
-    val plusSmallRequester = remember { FocusRequester() }
-    val cancelRequester = remember { FocusRequester() }
-    val doneRequester = remember { FocusRequester() }
-
-    LaunchedEffect(Unit) {
-        kotlinx.coroutines.delay(60)
-        minusLargeRequester.requestFocus()
-    }
-
-    val offsetSeconds = offsetMs / 1000f
-    val offsetText = when {
-        offsetMs == 0L -> "0.0s"
-        offsetMs > 0 -> "+${String.format(Locale.US, "%.1f", offsetSeconds)}s"
-        else -> "${String.format(Locale.US, "%.1f", offsetSeconds)}s"
-    }
-
-    Box(
-        modifier = Modifier
-            .fillMaxWidth(0.30f)
-            .clip(RoundedCornerShape(12.dp))
-            .background(DialogBackground)
-            .border(1.dp, SecondaryBorderColor, RoundedCornerShape(12.dp))
-            .padding(16.dp)
-    ) {
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            Text(
-                text = "Subtitle Timing",
-                color = Color.White,
-                fontSize = 18.sp,
-                fontFamily = AppTheme.fontFamily,
-                fontWeight = FontWeight.Bold
-            )
-
-            Text(
-                text = "Adjust subtitle sync offset.",
-                color = MutedTextColor,
-                fontSize = 12.sp,
-                fontFamily = AppTheme.fontFamily
-            )
-
-            Text(
-                text = offsetText,
-                color = PrimaryButtonColor,
-                fontSize = 18.sp,
-                fontFamily = AppTheme.fontFamily,
-                fontWeight = FontWeight.SemiBold
-            )
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                OffsetButton(
-                    text = "-0.5s",
-                    onClick = { onOffsetChange(offsetMs - largeStep) },
-                    focusRequester = minusLargeRequester
-                )
-                OffsetButton(
-                    text = "+0.5s",
-                    onClick = { onOffsetChange(offsetMs + largeStep) },
-                    focusRequester = plusLargeRequester
-                )
-            }
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                OffsetButton(
-                    text = "-0.1s",
-                    onClick = { onOffsetChange(offsetMs - smallStep) },
-                    small = true,
-                    focusRequester = minusSmallRequester
-                )
-                OffsetButton(
-                    text = "Reset",
-                    onClick = { onOffsetChange(0L) },
-                    small = true,
-                    focusRequester = resetRequester
-                )
-                OffsetButton(
-                    text = "+0.1s",
-                    onClick = { onOffsetChange(offsetMs + smallStep) },
-                    small = true,
-                    focusRequester = plusSmallRequester
-                )
-            }
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                DialogCloseButton(
-                    focusRequester = cancelRequester,
-                    onDismiss = { (onCancel ?: onDismiss).invoke() },
-                    onNavigateUp = { plusSmallRequester.requestFocus() },
-                    label = "Cancel",
-                    modifier = Modifier.fillMaxWidth(0.32f)
-                )
-                DialogCloseButton(
-                    focusRequester = doneRequester,
-                    onDismiss = onDismiss,
-                    onNavigateUp = { plusSmallRequester.requestFocus() },
-                    label = "Done",
-                    modifier = Modifier.fillMaxWidth(0.32f)
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun OffsetButton(
-    text: String,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-    small: Boolean = false,
-    focusRequester: FocusRequester? = null
-) {
-    val interactionSource = remember { MutableInteractionSource() }
-    val isFocused by interactionSource.collectIsFocusedAsState()
-    val bgColor = if (isFocused) PrimaryButtonColor else SecondaryBorderColor
-    val textColor = if (isFocused) Color.Black else Color.White
-
-    val baseModifier = modifier
-        .clip(RoundedCornerShape(6.dp))
-        .background(bgColor)
-        .focusable(interactionSource = interactionSource)
-        .onPreviewKeyEvent { event ->
-            val isSelectKey =
-                event.key == Key.Enter ||
-                    event.key == Key.NumPadEnter ||
-                    event.key == Key.DirectionCenter
-            if (event.type == KeyEventType.KeyDown && isSelectKey) {
-                onClick()
-                true
-            } else {
-                false
-            }
-        }
-        .clickable(
-            interactionSource = interactionSource,
-            indication = null,
-            onClick = {
-                focusRequester?.requestFocus()
-                onClick()
-            }
-        )
-        .padding(
-            horizontal = if (small) 8.dp else 12.dp,
-            vertical = if (small) 4.dp else 6.dp
-        )
-
-    Box(
-        modifier = if (focusRequester != null) {
-            baseModifier.focusRequester(focusRequester)
-        } else {
-            baseModifier
-        },
-        contentAlignment = Alignment.Center
-    ) {
-        Text(
-            text = text,
-            color = textColor,
-            fontSize = if (small) 11.sp else 13.sp,
-            fontFamily = AppTheme.fontFamily,
-            fontWeight = FontWeight.SemiBold
         )
     }
 }

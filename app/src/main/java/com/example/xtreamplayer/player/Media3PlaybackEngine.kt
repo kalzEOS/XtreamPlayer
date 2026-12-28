@@ -807,7 +807,12 @@ class Media3PlaybackEngine(
         subtitleUri: Uri,
         language: String = "en",
         label: String = "Downloaded",
-        mimeType: String = MimeTypes.APPLICATION_SUBRIP
+        mimeType: String = MimeTypes.APPLICATION_SUBRIP,
+        // False attaches and picks the track but leaves subtitles switched off.
+        enabled: Boolean = true,
+        reload: Boolean = true,
+        // Which track to end up on, when it is not the file being attached.
+        pick: Pair<String, String>? = null
     ) {
         val currentItem = player.currentMediaItem ?: return
         clearSubtitleTrackSelectionListener(player)
@@ -840,18 +845,8 @@ class Media3PlaybackEngine(
                         existing.mimeType == mimeType &&
                         existing.language == language
                 } == true
-        val shouldForceReplacement = subtitleUri.scheme == "file"
-        if (alreadyConfigured && !shouldForceReplacement) {
-            Timber.d("Subtitle already configured on current item; skipping media replacement")
-            val builder = player.trackSelectionParameters.buildUpon()
-                .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
-                .setPreferredTextLanguage(language)
-            player.trackSelectionParameters = builder.build()
-            return
-        }
-        if (alreadyConfigured && shouldForceReplacement) {
-            Timber.d("Subtitle file URI already configured; forcing media replacement to apply updates")
-        }
+        // A file is reloaded to pick up changes, unless the caller only wants it selected.
+        val keepItem = alreadyConfigured && (subtitleUri.scheme != "file" || !reload)
 
         val newItem = currentItem.buildUpon()
             .setSubtitleConfigurations(listOf(subtitleConfig))
@@ -866,7 +861,7 @@ class Media3PlaybackEngine(
 
         // Enable text tracks BEFORE replacing media item
         val builder = player.trackSelectionParameters.buildUpon()
-            .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+            .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, !enabled)
             .setPreferredTextLanguage(language)
         player.trackSelectionParameters = builder.build()
 
@@ -880,9 +875,9 @@ class Media3PlaybackEngine(
                 val score: Int
             )
 
-            val desiredLanguage = language.trim().lowercase()
+            val desiredLanguage = (pick?.second ?: language).trim().lowercase()
             val desiredLanguageBase = desiredLanguage.substringBefore('-')
-            val desiredLabel = label.trim().lowercase()
+            val desiredLabel = (pick?.first ?: label).trim().lowercase()
             var fallback: Candidate? = null
             var best: Candidate? = null
 
@@ -951,8 +946,8 @@ class Media3PlaybackEngine(
                 "Selecting text track: groupIndex=${selectedCandidate.groupIndex}, trackIndex=${selectedCandidate.trackIndex}, score=${selectedCandidate.score}, label=${selectedCandidate.format.label}, lang=${selectedCandidate.format.language}, mimeType=${selectedCandidate.format.sampleMimeType}"
             )
             val newBuilder = player.trackSelectionParameters.buildUpon()
-                .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
-                .setPreferredTextLanguage(language)
+                .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, !enabled)
+                .setPreferredTextLanguage(pick?.second ?: language)
                 .setOverrideForType(
                     TrackSelectionOverride(
                         selectedCandidate.trackGroup.mediaTrackGroup,
@@ -996,7 +991,7 @@ class Media3PlaybackEngine(
         subtitleTrackSelectionListener = listener
         player.addListener(listener)
 
-        replaceMediaItemPreservingState(newItem)
+        if (!keepItem) replaceMediaItemPreservingState(newItem)
 
         // Verify the replacement
         val currentMediaItem = player.currentMediaItem
@@ -1047,7 +1042,11 @@ class Media3PlaybackEngine(
     private fun replaceMediaItemPreservingState(item: MediaItem) {
         val currentPosition = player.currentPosition
         val wasPlayWhenReady = player.playWhenReady
-        player.setMediaItem(item, currentPosition.coerceAtLeast(0L))
+        // Swap only the current item, so Next and Previous survive. replaceMediaItem would
+        // update in place and never load the new subtitle file.
+        val index = player.currentMediaItemIndex
+        val items = List(player.mediaItemCount) { if (it == index) item else player.getMediaItemAt(it) }
+        player.setMediaItems(items, index, currentPosition.coerceAtLeast(0L))
         player.prepare()
         player.playWhenReady = wasPlayWhenReady
     }

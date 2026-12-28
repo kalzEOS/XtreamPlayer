@@ -48,6 +48,7 @@ class XtreamPlayerView @JvmOverloads constructor(
 ) : PlayerView(context, attrs, defStyleAttr) {
 
     private var lastVideoAspectRatio = 0f
+    private val controlFocusLabel = ControlFocusLabel(this)
     private var resizeModeView: TextView? = null
     private var resizeModeLabel: String = "Fit"
     private var backButtonView: View? = null
@@ -173,6 +174,12 @@ class XtreamPlayerView @JvmOverloads constructor(
             field = value
             applySubtitleAppearance()
         }
+    private val subtitleShift by lazy { SubtitleShiftOverlay(this) }
+    var shiftedSubtitles: ShiftedSubtitles?
+        get() = subtitleShift.shifted
+        set(value) {
+            subtitleShift.shifted = value
+        }
     var isLiveContent: Boolean = false
         set(value) {
             if (field == value) return
@@ -264,6 +271,7 @@ class XtreamPlayerView @JvmOverloads constructor(
 
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
+        controlFocusLabel.start()
         bindResizeModeView()
         bindBackButtonView()
         bindSubtitleDownloadView()
@@ -277,6 +285,7 @@ class XtreamPlayerView @JvmOverloads constructor(
         bindNowPlayingInfoView()
         bindBottomTimeViews()
         applySubtitleAppearance()
+        subtitleShift.restart()
         updateControlsForContentType()
         updateFocusOrder()
         applyFocusChrome()
@@ -284,6 +293,8 @@ class XtreamPlayerView @JvmOverloads constructor(
     }
 
     override fun onDetachedFromWindow() {
+        controlFocusLabel.stop()
+        subtitleShift.stop()
         stopSeekRepeat()
         hideSeekHud()
         clearNowPlayingTickerLayoutListener()
@@ -319,6 +330,7 @@ class XtreamPlayerView @JvmOverloads constructor(
                 subtitleAppearanceSettings
             }
         subtitleView.applySubtitleAppearanceSettings(activeSettings)
+        subtitleShift.view()?.applySubtitleAppearanceSettings(activeSettings)
     }
 
     private fun hasExternalSubtitleConfiguration(): Boolean {
@@ -717,6 +729,12 @@ class XtreamPlayerView @JvmOverloads constructor(
             return true
         }
         return super.onKeyUp(keyCode, event)
+    }
+
+    // Each jump of a held seek rebuffers, which would restart the hide timer and lose the bar.
+    override fun setControllerShowTimeoutMs(controllerShowTimeoutMs: Int) {
+        val scrubbing = isLongSeekActive && !isHiddenSeek
+        super.setControllerShowTimeoutMs(if (scrubbing) 0 else controllerShowTimeoutMs)
     }
 
     private fun stopSeekRepeat() {
@@ -1184,6 +1202,12 @@ class XtreamPlayerView @JvmOverloads constructor(
             subtitleTimingView = it
         }
         view?.setOnClickListener { onSubtitleTimingClick?.invoke() }
+    }
+
+    /** Dimmed but still focusable, so the remote moves the same either way. */
+    fun setSubtitleTimingAvailable(available: Boolean) {
+        bindSubtitleTimingView()
+        subtitleTimingView?.alpha = if (available) 1f else 0.4f
     }
 
     private fun bindResizeModeView() {
