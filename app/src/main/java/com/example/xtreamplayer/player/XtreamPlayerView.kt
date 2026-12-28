@@ -166,6 +166,8 @@ class XtreamPlayerView @JvmOverloads constructor(
         }
     var nowPlayingInfoText: String? = null
         set(value) {
+            // The screen sets this on every refresh; rebinding would restart the ticker.
+            if (field == value) return
             field = value
             bindNowPlayingInfoView()
         }
