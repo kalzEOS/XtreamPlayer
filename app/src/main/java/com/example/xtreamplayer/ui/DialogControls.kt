@@ -193,7 +193,8 @@ fun DialogCloseButton(
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
     label: String = "Close",
-    onNavigateUp: (() -> Unit)? = null
+    onNavigateUp: (() -> Unit)? = null,
+    compact: Boolean = false
 ) {
     val interactionSource = remember { MutableInteractionSource() }
     val isFocused by interactionSource.collectIsFocusedAsState()
@@ -236,13 +237,16 @@ fun DialogCloseButton(
                     if (isFocused) colors.focus else colors.border,
                     RoundedCornerShape(8.dp)
                 )
-                .padding(vertical = 12.dp),
+                .padding(
+                    horizontal = if (compact) 8.dp else 0.dp,
+                    vertical = if (compact) 6.dp else 12.dp
+                ),
         contentAlignment = Alignment.Center
     ) {
         Text(
             text = label,
             color = if (isFocused) colors.textOnAccent else colors.textPrimary,
-            fontSize = 16.sp,
+            fontSize = if (compact) 13.sp else 16.sp,
             fontFamily = AppTheme.fontFamily,
             fontWeight = FontWeight.SemiBold
         )

@@ -3,8 +3,8 @@ import java.util.Properties
 import org.gradle.api.provider.Property
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
-val appVersionCode = 162
-val appVersionName = "3.6.6"
+val appVersionCode = 163
+val appVersionName = "3.6.7"
 
 plugins {
     alias(libs.plugins.android.application)
