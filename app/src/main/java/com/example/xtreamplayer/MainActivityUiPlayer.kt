@@ -1871,13 +1871,17 @@ internal fun PlayerOverlay(
                     }
                     subtitle.copy(originalContent = loaded)
                 }
-            val parses = withContext(Dispatchers.Default) {
-                withContent.originalContent != null &&
-                    parseSubtitleFile(
-                        withContent.originalContent,
-                        subtitleMimeType(withContent.fileName)
-                    ).isNotEmpty()
-            }
+            // Parsing takes a noticeable moment, so don't repeat it for a file already parsed.
+            val (parsedUri, parsedLines) = parsedSubtitle
+            val parses =
+                (parsedUri == withContent.uri && parsedLines.isNotEmpty()) ||
+                    withContext(Dispatchers.Default) {
+                        withContent.originalContent != null &&
+                            parseSubtitleFile(
+                                withContent.originalContent,
+                                subtitleMimeType(withContent.fileName)
+                            ).isNotEmpty()
+                    }
             if (!parses) {
                 Toast.makeText(
                     context,
